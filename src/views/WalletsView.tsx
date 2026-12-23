@@ -687,16 +687,6 @@ export const WalletsView: React.FC = () => {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4">
-              {createError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{createError}</span>
-                </div>
-              )}
-
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
                   Tên ví (tối đa 50 ký tự)
@@ -743,6 +733,16 @@ export const WalletsView: React.FC = () => {
                   className={`w-full p-2.5 text-sm font-extrabold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-2 focus:outline-emerald-600 ${FINTECH_NUMBER_INPUT_CLASS}`}
                 />
               </div>
+
+              {createError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{createError}</span>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -796,16 +796,6 @@ export const WalletsView: React.FC = () => {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4">
-              {editError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{editError}</span>
-                </div>
-              )}
-
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium leading-relaxed">
                 Thay đổi số dư sẽ tự tạo giao dịch <strong>Điều chỉnh số dư</strong> và không ảnh
                 hưởng báo cáo Thu/Chi tháng.
@@ -857,6 +847,16 @@ export const WalletsView: React.FC = () => {
                   Số dư hiện tại: <strong>{maskAmount(formatVND(walletToEdit.balance))}</strong>
                 </p>
               </div>
+
+              {editError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{editError}</span>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -910,16 +910,6 @@ export const WalletsView: React.FC = () => {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4">
-              {transferError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{transferError}</span>
-                </div>
-              )}
-
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Từ ví</label>
                 <select
@@ -967,6 +957,16 @@ export const WalletsView: React.FC = () => {
                   className={`w-full p-2.5 text-sm font-extrabold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-2 focus:outline-emerald-600 ${FINTECH_NUMBER_INPUT_CLASS}`}
                 />
               </div>
+
+              {transferError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{transferError}</span>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

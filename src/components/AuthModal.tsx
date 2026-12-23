@@ -143,25 +143,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onAuthSuccess }) =
             </button>
           </div>
 
-          {feedback && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 font-semibold ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-700'
-              }`}
-            >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
-              )}
-              <span>{feedback.text}</span>
-            </div>
-          )}
-
           <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
             <div>
               <label htmlFor={usernameId} className="text-xs font-bold text-slate-700 block mb-1">
@@ -241,6 +222,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onAuthSuccess }) =
                 />
               </div>
             </div>
+
+            {feedback && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 font-semibold ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
 
             <button
               type="submit"

@@ -62,6 +62,7 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
   const queryClient = useQueryClient();
   const { maskAmount } = useBalancePrivacy();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mouseDownOnBackdropRef = useRef(false);
 
   const [mode, setMode] = useState<QuickActionMode>(
     initialMode === 'bill' ? 'manual' : initialMode
@@ -224,6 +225,30 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
   });
 
   if (!isOpen) return null;
+
+  const isBusy =
+    createTxMutation.isPending || parseTextMutation.isPending || ocrMutation.isPending;
+  const hasUnsavedContent = Boolean(
+    manualAmount.trim() ||
+      manualNote.trim() ||
+      nlpText.trim() ||
+      nlpDraft ||
+      ocrFile ||
+      ocrInstruction.trim() ||
+      ocrDraft ||
+      errorText
+  );
+
+  const renderErrorAlert = () =>
+    errorText ? (
+      <div
+        role="alert"
+        className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+      >
+        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span>{errorText}</span>
+      </div>
+    ) : null;
 
   const manualCategories =
     manualType === 'INCOME' || manualType === 'EXPENSE'
@@ -403,6 +428,8 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
           <p className="text-[10px] text-slate-500 text-right">{draft.note.length}/1000</p>
         </div>
 
+        {renderErrorAlert()}
+
         <div className="flex justify-end gap-2">
           <button
             type="button"
@@ -434,11 +461,24 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-action-modal-title"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (
+          e.target === e.currentTarget &&
+          mouseDownOnBackdropRef.current &&
+          !isBusy &&
+          !hasUnsavedContent
+        ) {
+          onClose();
+        }
+      }}
     >
       <div
         className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
@@ -524,16 +564,6 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
 
         {/* Body */}
         <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
-          {errorText && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{errorText}</span>
-            </div>
-          )}
-
           {/* MODE: MANUAL */}
           {mode === 'manual' && (
             <form
@@ -657,6 +687,8 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
                 <p className="text-[10px] text-slate-400 text-right">{manualNote.length}/1000</p>
               </div>
 
+              {renderErrorAlert()}
+
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -701,7 +733,15 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
                   placeholder='Ví dụ: "Trưa nay ăn phở bò 55k trả bằng MoMo"'
                   className="w-full p-3 text-xs sm:text-sm rounded-2xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-2 focus:outline-emerald-600 resize-none"
                 />
-                <div className="flex justify-end">
+                {!nlpDraft && renderErrorAlert()}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    Hủy
+                  </button>
                   <button
                     type="submit"
                     disabled={parseTextMutation.isPending || !nlpText.trim()}
@@ -800,6 +840,8 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
                       className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-2 focus:outline-emerald-600"
                     />
                   </div>
+
+                  {renderErrorAlert()}
 
                   <div className="flex justify-end gap-2">
                     <button

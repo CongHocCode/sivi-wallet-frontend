@@ -703,7 +703,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
               {(['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'SETTLEMENT', 'ADJUSTMENT'] as const).map((filterKey) => (
                 <button
                   key={filterKey}

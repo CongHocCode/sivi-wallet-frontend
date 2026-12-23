@@ -398,16 +398,10 @@ export const TransactionsView: React.FC = () => {
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap px-1">
           <span className="text-xs font-bold text-slate-700">Tổng hợp: {scopeLabel}</span>
-          {!isDefaultFilter && (
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="text-xs font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" aria-hidden="true" />
-              <span>Đặt lại bộ lọc</span>
-            </button>
-          )}
+          <span className="text-xs font-semibold text-slate-500">
+            Hiển thị <strong className="text-slate-900">{visibleTransactions.length}</strong> giao
+            dịch
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -465,144 +459,151 @@ export const TransactionsView: React.FC = () => {
 
       {/* Filters & Grouped List */}
       <section className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xs space-y-4">
-        {/* Quick Month Stepper */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => handleStepMonth(-1)}
-              className="p-1.5 rounded-lg hover:bg-white text-slate-700 transition cursor-pointer"
-              aria-label="Tháng trước"
-              title="Tháng trước"
-            >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <span className="px-3 text-xs font-extrabold text-slate-900 min-w-[116px] text-center">
-              {yearFilter && monthFilter
-                ? `Tháng ${monthFilter}/${yearFilter}`
-                : yearFilter
-                  ? `Năm ${yearFilter}`
-                  : 'Tất cả'}
-            </span>
-            <button
-              type="button"
-              onClick={() => handleStepMonth(1)}
-              disabled={isAtCurrentMonthYear || !yearFilter}
-              className="p-1.5 rounded-lg hover:bg-white disabled:opacity-40 disabled:hover:bg-transparent text-slate-700 transition cursor-pointer"
-              aria-label="Tháng sau"
-              title="Tháng sau"
-            >
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          <span className="text-xs font-semibold text-slate-500">
-            Hiển thị <strong className="text-slate-900">{visibleTransactions.length}</strong> giao
-            dịch
-          </span>
-        </div>
-
         {/* Filter Controls */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div>
-            <label className="text-[11px] font-bold text-slate-500 block mb-1">Năm</label>
-            <select
-              value={yearFilter}
-              onChange={(e) => {
-                const nextY = e.target.value;
-                setYearFilter(nextY);
-                if (!nextY) {
-                  setMonthFilter('');
-                } else if (Number(nextY) === CURRENT_YEAR && Number(monthFilter) > CURRENT_MONTH) {
-                  setMonthFilter(String(CURRENT_MONTH));
-                }
-              }}
-              className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
-            >
-              <option value="">Tất cả các năm</option>
-              {YEAR_OPTIONS.map((y) => (
-                <option key={y} value={y}>
-                  Năm {y}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="text-[11px] font-bold text-slate-500 block mb-1">Tháng</label>
-            <select
-              value={monthFilter}
-              disabled={!yearFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-              className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 disabled:bg-slate-100 disabled:text-slate-400 text-slate-900"
-            >
-              <option value="">{yearFilter ? 'Cả năm' : 'Chọn năm trước'}</option>
-              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-                <option
-                  key={m}
-                  value={m}
-                  disabled={Number(yearFilter) === CURRENT_YEAR && m > CURRENT_MONTH}
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
+            {/* Unified Period Selector (< Month Year >) */}
+            <div className="lg:col-span-5">
+              <label className="text-[11px] font-bold text-slate-500 block mb-1">
+                Kỳ giao dịch
+              </label>
+              <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => handleStepMonth(-1)}
+                  className="p-1.5 rounded-lg hover:bg-white text-slate-700 transition cursor-pointer shrink-0"
+                  aria-label="Tháng trước"
+                  title="Tháng trước"
                 >
-                  Tháng {m}
-                </option>
-              ))}
-            </select>
-          </div>
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
 
-          <div>
-            <label className="text-[11px] font-bold text-slate-500 block mb-1">Ví</label>
-            <select
-              value={walletFilter}
-              onChange={(e) => setWalletFilter(e.target.value)}
-              className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
-            >
-              <option value="">Tất cả ví</option>
-              {wallets.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </div>
+                <select
+                  aria-label="Tháng"
+                  value={monthFilter}
+                  disabled={!yearFilter}
+                  onChange={(e) => setMonthFilter(e.target.value)}
+                  className="flex-1 min-w-0 p-1.5 text-xs font-bold rounded-lg border border-transparent hover:border-slate-200 bg-white disabled:bg-slate-100 disabled:text-slate-400 text-slate-900 cursor-pointer"
+                >
+                  <option value="">{yearFilter ? 'Cả năm' : 'Chọn năm'}</option>
+                  {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                    <option
+                      key={m}
+                      value={m}
+                      disabled={Number(yearFilter) === CURRENT_YEAR && m > CURRENT_MONTH}
+                    >
+                      Tháng {m}
+                    </option>
+                  ))}
+                </select>
 
-          <div>
-            <label className="text-[11px] font-bold text-slate-500 block mb-1">Tìm kiếm</label>
-            <div className="relative">
-              <Search
-                className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Ghi chú, danh mục..."
-                className="w-full pl-8 pr-2.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-2 focus:outline-emerald-600"
-              />
+                <select
+                  aria-label="Năm"
+                  value={yearFilter}
+                  onChange={(e) => {
+                    const nextY = e.target.value;
+                    setYearFilter(nextY);
+                    if (!nextY) {
+                      setMonthFilter('');
+                    } else if (
+                      Number(nextY) === CURRENT_YEAR &&
+                      Number(monthFilter) > CURRENT_MONTH
+                    ) {
+                      setMonthFilter(String(CURRENT_MONTH));
+                    }
+                  }}
+                  className="flex-1 min-w-0 p-1.5 text-xs font-bold rounded-lg border border-transparent hover:border-slate-200 bg-white text-slate-900 cursor-pointer"
+                >
+                  <option value="">Tất cả năm</option>
+                  {YEAR_OPTIONS.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => handleStepMonth(1)}
+                  disabled={isAtCurrentMonthYear || !yearFilter}
+                  className="p-1.5 rounded-lg hover:bg-white disabled:opacity-40 disabled:hover:bg-transparent text-slate-700 transition cursor-pointer shrink-0"
+                  aria-label="Tháng sau"
+                  title="Tháng sau"
+                >
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-3">
+              <label className="text-[11px] font-bold text-slate-500 block mb-1">Ví</label>
+              <select
+                value={walletFilter}
+                onChange={(e) => setWalletFilter(e.target.value)}
+                className="w-full p-2.5 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+              >
+                <option value="">Tất cả ví</option>
+                {wallets.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="lg:col-span-4">
+              <label className="text-[11px] font-bold text-slate-500 block mb-1">Tìm kiếm</label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Ghi chú, danh mục..."
+                    className="w-full pl-8 pr-2.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-2 focus:outline-emerald-600"
+                  />
+                </div>
+
+                {!isDefaultFilter && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
+                    title="Đặt lại bộ lọc về mặc định"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Đặt lại</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Type Filter Chips */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 overflow-x-auto">
-          {(['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'SETTLEMENT', 'ADJUSTMENT'] as const).map(
-            (filterKey) => (
-              <button
-                key={filterKey}
-                type="button"
-                onClick={() => setTypeFilter(filterKey)}
-                className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg whitespace-nowrap transition cursor-pointer ${
-                  typeFilter === filterKey
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {filterKey === 'ALL'
-                  ? `Tất cả (${rawTransactions.length})`
-                  : TX_TYPE_LABELS[filterKey]}
-              </button>
-            )
-          )}
+          {/* Type Filter Chips */}
+          <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
+            {(['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'SETTLEMENT', 'ADJUSTMENT'] as const).map(
+              (filterKey) => (
+                <button
+                  key={filterKey}
+                  type="button"
+                  onClick={() => setTypeFilter(filterKey)}
+                  className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg whitespace-nowrap transition cursor-pointer ${
+                    typeFilter === filterKey
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {filterKey === 'ALL'
+                    ? `Tất cả (${rawTransactions.length})`
+                    : TX_TYPE_LABELS[filterKey]}
+                </button>
+              )
+            )}
+          </div>
         </div>
 
         {/* List Grouped by Day */}
@@ -778,16 +779,6 @@ export const TransactionsView: React.FC = () => {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
-              {createError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{createError}</span>
-                </div>
-              )}
-
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Loại giao dịch</label>
                 <select
@@ -882,6 +873,16 @@ export const TransactionsView: React.FC = () => {
                   {txNote.length}/1000
                 </p>
               </div>
+
+              {createError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{createError}</span>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

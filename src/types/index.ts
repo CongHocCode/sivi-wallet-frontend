@@ -137,7 +137,7 @@ export interface GroupResponse {
 }
 
 export interface AddMemberRequest {
-  userId?: number;
+  userId?: number | null;
   fullName?: string;
   role?: MemberRole;
 }
@@ -155,7 +155,7 @@ export interface GroupMemberResponse {
 // --- Bills & Debts ---
 
 export interface BillItemShareRequest {
-  userId: number;
+  userId?: number | null;
   fullName?: string;
   amountShare: number;
 }

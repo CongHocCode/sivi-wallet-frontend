@@ -512,7 +512,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({ user }) => {
               </h2>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
               {(['ALL', 'PENDING', 'SETTLED', 'CANCELLED'] as const).map((status) => (
                 <button
                   key={status}

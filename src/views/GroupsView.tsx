@@ -146,7 +146,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({ user }) => {
       payload,
     }: {
       groupId: number;
-      payload: { userId?: number; fullName?: string; role: MemberRole };
+      payload: { userId?: number | null; fullName?: string; role: MemberRole };
     }) => api.groups.addMember(groupId, payload),
     onSuccess: (added) => {
       setAddedMembersByGroup((prev) => {
@@ -205,7 +205,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({ user }) => {
       addMemberMutation.mutate({
         groupId: activeGroupId,
         payload: {
-          userId: selectedUser.id,
+          userId: Number(selectedUser.id),
           role: selectedUser.isGuest ? 'MEMBER' : memberRole,
         },
       });
@@ -218,6 +218,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({ user }) => {
       addMemberMutation.mutate({
         groupId: activeGroupId,
         payload: {
+          userId: null,
           fullName: trimmed,
           role: 'MEMBER', // Guests are strictly forced to MEMBER
         },
@@ -515,16 +516,6 @@ export const GroupsView: React.FC<GroupsViewProps> = ({ user }) => {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4">
-              {memberError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{memberError}</span>
-                </div>
-              )}
-
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
                 <button
                   type="button"
@@ -681,6 +672,16 @@ export const GroupsView: React.FC<GroupsViewProps> = ({ user }) => {
                   </p>
                 )}
               </div>
+
+              {memberError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{memberError}</span>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-1">
                 <button

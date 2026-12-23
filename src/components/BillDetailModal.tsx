@@ -102,16 +102,6 @@ export const BillDetailModal: React.FC<BillDetailModalProps> = ({
 
         {/* Body */}
         <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
-          {errorText && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{errorText}</span>
-            </div>
-          )}
-
           {billQuery.isLoading ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-500">
               <Loader2 className="w-6 h-6 animate-spin text-emerald-600" aria-hidden="true" />
@@ -300,27 +290,39 @@ export const BillDetailModal: React.FC<BillDetailModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
-          {canCancel && !confirmingCancel ? (
-            <button
-              type="button"
-              onClick={() => setConfirmingCancel(true)}
-              className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+        <div className="px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 space-y-2.5 shrink-0">
+          {errorText && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
             >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Hủy hóa đơn</span>
-            </button>
-          ) : (
-            <div />
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{errorText}</span>
+            </div>
           )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-          >
-            Đóng
-          </button>
+          <div className="flex items-center justify-between gap-2">
+            {canCancel && !confirmingCancel ? (
+              <button
+                type="button"
+                onClick={() => setConfirmingCancel(true)}
+                className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Hủy hóa đơn</span>
+              </button>
+            ) : (
+              <div />
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -76,7 +76,7 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
   const [walletId, setWalletId] = useState(() => (wallets[0] ? String(wallets[0].id) : ''));
   const [otherPayerKeyword, setOtherPayerKeyword] = useState('');
   const [selectedOtherPayer, setSelectedOtherPayer] = useState<{
-    userId: number;
+    userId: number | null;
     fullName: string;
     isGuest?: boolean;
   } | null>(null);
@@ -196,7 +196,7 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
 
   const createGuestInGroupMutation = useMutation({
     mutationFn: ({ gId, fullName }: { gId: number; fullName: string }) =>
-      api.groups.addMember(gId, { fullName, role: 'MEMBER' }),
+      api.groups.addMember(gId, { userId: null, fullName, role: 'MEMBER' }),
   });
 
   const createBillMutation = useMutation({
@@ -359,23 +359,39 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
       return;
     }
 
-    const items = participants.map((p) => ({
-      // Temporary negative IDs are local placeholders for brand-new personal guests;
-      // backend receives userId: 0 with fullName per BillItemShareRequest schema.
-      userId: p.userId > 0 ? p.userId : 0,
-      fullName: p.fullName,
-      amountShare: p.amountShare,
-    }));
+    const items = participants.map((p) =>
+      p.userId > 0
+        ? {
+            userId: Number(p.userId),
+            amountShare: p.amountShare,
+          }
+        : {
+            // Temporary negative IDs are local placeholders for brand-new personal guests;
+            // backend requires userId: null with fullName (never userId: 0).
+            userId: null,
+            fullName: p.fullName,
+            amountShare: p.amountShare,
+          }
+    );
+
+    const hasExistingOtherPayer = Boolean(
+      payerMode === 'OTHER' && selectedOtherPayer?.userId && selectedOtherPayer.userId > 0
+    );
 
     createBillMutation.mutate({
       groupId: groupId ? Number(groupId) : null,
-      payerId: payerMode === 'ME' ? null : (selectedOtherPayer?.userId ?? null),
+      payerId:
+        payerMode === 'ME'
+          ? null
+          : hasExistingOtherPayer
+            ? Number(selectedOtherPayer!.userId)
+            : null,
       payerName:
         payerMode === 'ME'
           ? null
-          : selectedOtherPayer
-            ? selectedOtherPayer.fullName
-            : otherPayerKeyword.trim(),
+          : hasExistingOtherPayer
+            ? null
+            : selectedOtherPayer?.fullName || otherPayerKeyword.trim(),
       walletId: payerMode === 'ME' && walletId ? Number(walletId) : null,
       categoryId: Number(categoryId),
       totalAmount,
@@ -413,16 +429,6 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
-          {errorText && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{errorText}</span>
-            </div>
-          )}
-
           {/* Basic Info */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -607,7 +613,7 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedOtherPayer({
-                            userId: 0,
+                            userId: null,
                             fullName: otherPayerKeyword.trim(),
                             isGuest: true,
                           });
@@ -830,7 +836,9 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                   const isMe = user?.id === p.userId;
                   const isPayer =
                     (payerMode === 'ME' && isMe) ||
-                    (payerMode === 'OTHER' && selectedOtherPayer?.userId === p.userId);
+                    (payerMode === 'OTHER' &&
+                      Boolean(selectedOtherPayer?.userId && selectedOtherPayer.userId > 0) &&
+                      selectedOtherPayer?.userId === p.userId);
 
                   return (
                     <li
@@ -985,6 +993,16 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
               <strong className="text-emerald-700">{formatVND(myShareAmount)}</strong>
             </span>
           </div>
+
+          {errorText && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{errorText}</span>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2">
             <button
