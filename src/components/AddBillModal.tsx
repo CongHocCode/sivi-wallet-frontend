@@ -40,6 +40,14 @@ interface AddBillModalProps {
 
 type PayerMode = 'ME' | 'OTHER';
 
+interface SelectedOtherPayer {
+  userId: number | null;
+  localUserId: number;
+  fullName: string;
+  isGuest?: boolean;
+  isAutoAddedFromPayer?: boolean;
+}
+
 const FINTECH_NUMBER_INPUT_CLASS =
   '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
 
@@ -75,11 +83,7 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
   const [payerMode, setPayerMode] = useState<PayerMode>('ME');
   const [walletId, setWalletId] = useState(() => (wallets[0] ? String(wallets[0].id) : ''));
   const [otherPayerKeyword, setOtherPayerKeyword] = useState('');
-  const [selectedOtherPayer, setSelectedOtherPayer] = useState<{
-    userId: number | null;
-    fullName: string;
-    isGuest?: boolean;
-  } | null>(null);
+  const [selectedOtherPayer, setSelectedOtherPayer] = useState<SelectedOtherPayer | null>(null);
 
   // Participants & Smart Pin/Lock States
   const [participants, setParticipants] = useState<SplitParticipant[]>(() =>
@@ -180,19 +184,43 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
   const diff = totalAmount - allocatedSum;
   const isOverBudget = lockedSum > totalAmount || allocatedSum > totalAmount;
   const isSplitValid = totalAmount > 0 && participants.length > 0 && diff === 0;
+  const isPayerReady =
+    payerMode === 'ME' ||
+    Boolean(
+      selectedOtherPayer &&
+        ((selectedOtherPayer.userId !== null && selectedOtherPayer.userId > 0) ||
+          selectedOtherPayer.fullName.trim().length > 0)
+    );
+
+  const isOtherPayerInSplit = useMemo(() => {
+    if (payerMode !== 'OTHER' || !selectedOtherPayer) return false;
+    return participants.some((p) => p.userId === selectedOtherPayer.localUserId);
+  }, [payerMode, selectedOtherPayer, participants]);
 
   // Payer display name and current user's share for Live Debt Summary
   const payerDisplayName = useMemo(() => {
     if (payerMode === 'ME') return 'Bạn';
-    if (selectedOtherPayer) return selectedOtherPayer.fullName;
-    if (otherPayerKeyword.trim()) return otherPayerKeyword.trim();
-    return 'Người khác';
-  }, [payerMode, selectedOtherPayer, otherPayerKeyword]);
+    if (selectedOtherPayer?.fullName.trim()) return selectedOtherPayer.fullName.trim();
+    return '';
+  }, [payerMode, selectedOtherPayer]);
 
   const myShareAmount = useMemo(() => {
     if (!user) return 0;
     return participants.find((p) => p.userId === user.id)?.amountShare ?? 0;
   }, [user, participants]);
+
+  const myDebtToOtherPayer = useMemo(() => {
+    if (payerMode !== 'OTHER' || !selectedOtherPayer) return 0;
+    if (
+      !isOtherPayerInSplit &&
+      participants.length === 1 &&
+      user &&
+      participants[0].userId === user.id
+    ) {
+      return totalAmount;
+    }
+    return myShareAmount;
+  }, [payerMode, selectedOtherPayer, isOtherPayerInSplit, participants, user, totalAmount, myShareAmount]);
 
   const createGuestInGroupMutation = useMutation({
     mutationFn: ({ gId, fullName }: { gId: number; fullName: string }) =>
@@ -237,6 +265,104 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
     });
   };
 
+  const selectOtherPayer = (candidate: {
+    userId: number | null;
+    fullName: string;
+    isGuest?: boolean;
+  }) => {
+    setErrorText(null);
+    const trimmedName = candidate.fullName.trim();
+    if (!trimmedName) return;
+
+    const normalizedName = trimmedName.toLowerCase();
+    const prevPayer = selectedOtherPayer;
+
+    // Cleanly drop the previous payer only if it was auto-added from the payer selector
+    const baseParticipants =
+      prevPayer?.isAutoAddedFromPayer
+        ? participants.filter((p) => p.userId !== prevPayer.localUserId)
+        : participants;
+
+    // Reuse existing row when picking an existing user or a brand-new guest with the same name
+    const existingMatch =
+      candidate.userId !== null && candidate.userId > 0
+        ? baseParticipants.find((p) => p.userId === candidate.userId)
+        : baseParticipants.find(
+            (p) => p.userId < 0 && p.fullName.trim().toLowerCase() === normalizedName
+          );
+
+    const localUserId =
+      existingMatch?.userId ??
+      (candidate.userId !== null && candidate.userId > 0
+        ? Number(candidate.userId)
+        : (() => {
+            const id = tempGuestIdRef.current;
+            tempGuestIdRef.current -= 1;
+            return id;
+          })());
+
+    const alreadyInList = Boolean(existingMatch);
+
+    const nextPayer: SelectedOtherPayer = {
+      userId: candidate.userId !== null && candidate.userId > 0 ? Number(candidate.userId) : null,
+      localUserId,
+      fullName: trimmedName,
+      isGuest: candidate.isGuest,
+      isAutoAddedFromPayer: !alreadyInList,
+    };
+
+    const nextParticipants = alreadyInList
+      ? baseParticipants
+      : [
+          ...baseParticipants,
+          {
+            userId: localUserId,
+            fullName: trimmedName,
+            isGuest: Boolean(candidate.isGuest),
+            amountShare: 0,
+            isLocked: false,
+          },
+        ];
+
+    setSelectedOtherPayer(nextPayer);
+    setOtherPayerKeyword('');
+    setParticipants(rebalanceParticipants(nextParticipants, totalAmount));
+  };
+
+  const clearSelectedOtherPayer = () => {
+    const prevPayer = selectedOtherPayer;
+    if (prevPayer?.isAutoAddedFromPayer) {
+      setParticipants((prev) =>
+        rebalanceParticipants(
+          prev.filter((p) => p.userId !== prevPayer.localUserId),
+          totalAmount
+        )
+      );
+    }
+    setSelectedOtherPayer(null);
+    setOtherPayerKeyword('');
+  };
+
+  const handleRestoreOtherPayerToSplit = () => {
+    if (!selectedOtherPayer) return;
+    setParticipants((prev) => {
+      if (prev.some((p) => p.userId === selectedOtherPayer.localUserId)) return prev;
+      return rebalanceParticipants(
+        [
+          ...prev,
+          {
+            userId: selectedOtherPayer.localUserId,
+            fullName: selectedOtherPayer.fullName,
+            isGuest: Boolean(selectedOtherPayer.isGuest),
+            amountShare: 0,
+            isLocked: false,
+          },
+        ],
+        totalAmount
+      );
+    });
+  };
+
   const handleAddParticipantFromSearch = (u: UserResponse) => {
     const candidate = {
       userId: u.id,
@@ -268,7 +394,19 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
     let guestUserId: number;
     let guestFullName = trimmedName;
 
-    if (groupId) {
+    const matchingGuestPayer =
+      payerMode === 'OTHER' &&
+      selectedOtherPayer &&
+      selectedOtherPayer.userId === null &&
+      selectedOtherPayer.fullName.trim().toLowerCase() === trimmedName.toLowerCase()
+        ? selectedOtherPayer
+        : null;
+
+    let replacedTempGuestId: number | null = null;
+    if (matchingGuestPayer && !groupId) {
+      guestUserId = matchingGuestPayer.localUserId;
+      guestFullName = matchingGuestPayer.fullName;
+    } else if (groupId) {
       try {
         const created = await createGuestInGroupMutation.mutateAsync({
           gId: Number(groupId),
@@ -276,6 +414,16 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
         });
         guestUserId = created.userId;
         guestFullName = created.fullName || trimmedName;
+        if (matchingGuestPayer) {
+          replacedTempGuestId = matchingGuestPayer.localUserId;
+          setSelectedOtherPayer({
+            userId: Number(guestUserId),
+            localUserId: Number(guestUserId),
+            fullName: guestFullName,
+            isGuest: true,
+            isAutoAddedFromPayer: false,
+          });
+        }
       } catch (err) {
         setErrorText(getVietnameseErrorMessage(err));
         return;
@@ -286,9 +434,13 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
     }
 
     setParticipants((prev) => {
-      if (prev.some((p) => p.userId === guestUserId)) return prev;
+      const cleaned =
+        replacedTempGuestId !== null
+          ? prev.filter((p) => p.userId !== replacedTempGuestId)
+          : prev;
+      if (cleaned.some((p) => p.userId === guestUserId)) return cleaned;
       const next = [
-        ...prev,
+        ...cleaned,
         {
           userId: guestUserId,
           fullName: guestFullName,
@@ -350,8 +502,8 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
       setErrorText('Vui lòng chọn ít nhất 1 người tham gia chia tiền.');
       return;
     }
-    if (payerMode === 'OTHER' && !selectedOtherPayer && !otherPayerKeyword.trim()) {
-      setErrorText('Vui lòng chọn hoặc nhập tên người đã trả hộ.');
+    if (payerMode === 'OTHER' && !isPayerReady) {
+      setErrorText('Vui lòng chọn hoặc chốt tên người trả hộ trước khi lưu hóa đơn.');
       return;
     }
     if (allocatedSum !== totalAmount) {
@@ -391,7 +543,7 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
           ? null
           : hasExistingOtherPayer
             ? null
-            : selectedOtherPayer?.fullName || otherPayerKeyword.trim(),
+            : selectedOtherPayer!.fullName.trim(),
       walletId: payerMode === 'ME' && walletId ? Number(walletId) : null,
       categoryId: Number(categoryId),
       totalAmount,
@@ -499,9 +651,8 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  clearSelectedOtherPayer();
                   setPayerMode('ME');
-                  setSelectedOtherPayer(null);
-                  setOtherPayerKeyword('');
                 }}
                 className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
                   payerMode === 'ME'
@@ -549,18 +700,24 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                 </label>
 
                 {selectedOtherPayer ? (
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
-                    <span className="text-xs font-bold text-emerald-900">
-                      {selectedOtherPayer.fullName}
-                      {selectedOtherPayer.isGuest ? ' (Khách)' : ''}
-                    </span>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="text-xs font-extrabold text-emerald-900 truncate">
+                        {selectedOtherPayer.fullName}
+                      </span>
+                      {selectedOtherPayer.isGuest && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                          Khách
+                        </span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                        Người trả
+                      </span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedOtherPayer(null);
-                        setOtherPayerKeyword('');
-                      }}
-                      className="text-xs font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                      onClick={clearSelectedOtherPayer}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-600 hover:text-rose-600 hover:border-rose-200 cursor-pointer shrink-0 transition"
                     >
                       Đổi
                     </button>
@@ -576,6 +733,16 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                         type="text"
                         value={otherPayerKeyword}
                         onChange={(e) => setOtherPayerKeyword(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && otherPayerKeyword.trim().length >= 2) {
+                            e.preventDefault();
+                            selectOtherPayer({
+                              userId: null,
+                              fullName: otherPayerKeyword.trim(),
+                              isGuest: true,
+                            });
+                          }
+                        }}
                         placeholder="Tìm người dùng hoặc gõ tên người trả..."
                         className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-white text-slate-900"
                       />
@@ -587,14 +754,13 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                           <li key={u.id}>
                             <button
                               type="button"
-                              onClick={() => {
-                                setSelectedOtherPayer({
+                              onClick={() =>
+                                selectOtherPayer({
                                   userId: u.id,
                                   fullName: u.fullName || u.username,
                                   isGuest: u.isGuest,
-                                });
-                                setOtherPayerKeyword('');
-                              }}
+                                })
+                              }
                               className="w-full px-3 py-2 text-left text-xs hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
                             >
                               <span className="font-semibold text-slate-900">
@@ -611,18 +777,17 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                     {otherPayerKeyword.trim().length >= 2 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedOtherPayer({
+                        onClick={() =>
+                          selectOtherPayer({
                             userId: null,
                             fullName: otherPayerKeyword.trim(),
                             isGuest: true,
-                          });
-                          setOtherPayerKeyword('');
-                        }}
+                          })
+                        }
                         className="w-full px-3 py-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 hover:bg-emerald-50 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Dùng khách mới: &quot;{otherPayerKeyword.trim()}&quot;</span>
+                        <span>Thêm khách mới: &quot;{otherPayerKeyword.trim()}&quot;</span>
                       </button>
                     )}
                   </div>
@@ -678,6 +843,23 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                 <span>Chia đều</span>
               </button>
             </div>
+
+            {payerMode === 'OTHER' && selectedOtherPayer && !isOtherPayerInSplit && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200">
+                <span className="text-[11px] font-semibold text-amber-900">
+                  <strong>{selectedOtherPayer.fullName}</strong> đang trả hộ 100% (không chia phần
+                  vào bill).
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRestoreOtherPayerToSplit}
+                  className="self-start sm:self-auto px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  <span>Thêm {selectedOtherPayer.fullName} vào chia tiền</span>
+                </button>
+              </div>
+            )}
 
             {/* Search Participants + Quick Add Guest Button */}
             <div className="flex items-center gap-2">
@@ -837,8 +1019,8 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                   const isPayer =
                     (payerMode === 'ME' && isMe) ||
                     (payerMode === 'OTHER' &&
-                      Boolean(selectedOtherPayer?.userId && selectedOtherPayer.userId > 0) &&
-                      selectedOtherPayer?.userId === p.userId);
+                      selectedOtherPayer !== null &&
+                      selectedOtherPayer.localUserId === p.userId);
 
                   return (
                     <li
@@ -986,15 +1168,29 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
 
         {/* Footer: Live Debt Summary + Actions */}
         <div className="px-5 sm:px-6 py-4 bg-slate-50 border-t border-slate-200 space-y-3 shrink-0">
-          <div className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 flex items-center justify-between gap-2">
-            <span className="truncate">
-              Tóm tắt: <strong className="text-slate-900">{payerDisplayName}</strong> trả{' '}
-              <strong className="text-slate-900">{formatVND(totalAmount)}</strong> • Phần của bạn:{' '}
-              <strong className="text-emerald-700">{formatVND(myShareAmount)}</strong>
-            </span>
+          <div className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 leading-relaxed">
+            {payerMode === 'ME' ? (
+              <span>
+                Tóm tắt: <strong className="text-slate-900">Bạn</strong> trả{' '}
+                <strong className="text-slate-900">{formatVND(totalAmount)}</strong> • Phần của bạn:{' '}
+                <strong className="text-emerald-700">{formatVND(myShareAmount)}</strong>
+              </span>
+            ) : selectedOtherPayer ? (
+              <span>
+                Tóm tắt: <strong className="text-slate-900">{payerDisplayName}</strong> trả{' '}
+                <strong className="text-slate-900">{formatVND(totalAmount)}</strong> • Bạn nợ{' '}
+                <strong className="text-slate-900">{payerDisplayName}</strong>{' '}
+                <strong className="text-rose-600">{formatVND(myDebtToOtherPayer)}</strong>
+              </span>
+            ) : (
+              <span className="text-amber-700">
+                Tóm tắt: Chưa chọn người trả hộ • Tổng hóa đơn:{' '}
+                <strong className="text-slate-900">{formatVND(totalAmount)}</strong>
+              </span>
+            )}
           </div>
 
-          {errorText && (
+          {errorText ? (
             <div
               role="alert"
               className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
@@ -1002,7 +1198,18 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{errorText}</span>
             </div>
-          )}
+          ) : payerMode === 'OTHER' && !isPayerReady ? (
+            <div
+              role="status"
+              className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                Vui lòng chọn người dùng hoặc nhấn &quot;Thêm khách mới&quot; ở mục Người khác trả
+                hộ trước khi lưu hóa đơn.
+              </span>
+            </div>
+          ) : null}
 
           <div className="flex justify-end gap-2">
             <button
@@ -1014,7 +1221,7 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={createBillMutation.isPending || !isSplitValid}
+              disabled={createBillMutation.isPending || !isSplitValid || !isPayerReady}
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               {createBillMutation.isPending && (
