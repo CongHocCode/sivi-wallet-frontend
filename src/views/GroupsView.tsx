@@ -36,7 +36,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({ user }) => {
 
   const billsQuery = useQuery({
     queryKey: ['bills'],
-    queryFn: api.bills.getAll,
+    queryFn: () => api.bills.getAll(),
   });
 
   const groups = groupsQuery.data ?? [];

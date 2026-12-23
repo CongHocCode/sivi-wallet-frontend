@@ -1,4 +1,4 @@
-import type { UserResponse, WalletType } from '../types';
+import type { BillStatus, SourceType, TransactionType, UserResponse, WalletType } from '../types';
 
 export function formatVND(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) {
@@ -29,9 +29,19 @@ export function formatVNDShort(amount: number | null | undefined): string {
   return `${sign}${abs} đ`;
 }
 
+/**
+ * Formats a Date into local time `YYYY-MM-DDTHH:mm:ss` (never UTC `.toISOString()`).
+ */
 export function formatLocalISO(date: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function toDatetimeLocalValue(rawDate?: string): string {
+  const d = rawDate ? new Date(rawDate) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${safe.getFullYear()}-${pad(safe.getMonth() + 1)}-${pad(safe.getDate())}T${pad(safe.getHours())}:${pad(safe.getMinutes())}`;
 }
 
 export function formatDateTime(isoString?: string): string {
@@ -69,6 +79,26 @@ export function getWalletTypeLabel(type: WalletType): string {
       return 'Ví điện tử';
   }
 }
+
+export const TX_TYPE_LABELS: Record<TransactionType, string> = {
+  EXPENSE: 'Chi tiêu',
+  INCOME: 'Thu nhập',
+  TRANSFER: 'Chuyển ví',
+  SETTLEMENT: 'Tất toán',
+  ADJUSTMENT: 'Điều chỉnh số dư',
+};
+
+export const SOURCE_TYPE_LABELS: Record<SourceType, string> = {
+  MANUAL: 'Thủ công',
+  AI_VISION: 'Quét hóa đơn',
+  AI_VOICE: 'AI NLP',
+};
+
+export const BILL_STATUS_LABELS: Record<BillStatus, string> = {
+  PENDING: 'Đang chờ',
+  SETTLED: 'Đã tất toán',
+  CANCELLED: 'Đã hủy',
+};
 
 export function getGreetingName(user?: UserResponse | null): string {
   if (!user) return 'bạn';

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   TrendingDown,
@@ -22,10 +23,13 @@ import {
 import { api } from '../api/endpoints';
 import { BalanceToggleButton } from '../components/BalanceToggleButton';
 import {
+  SOURCE_TYPE_LABELS,
+  TX_TYPE_LABELS,
   formatDateTime,
   formatLocalISO,
   formatVND,
   getGreetingName,
+  toDatetimeLocalValue,
 } from '../lib/formatters';
 import { useBalancePrivacy } from '../lib/privacyContext';
 import { getVietnameseErrorMessage } from '../utils/errorHelper';
@@ -43,13 +47,6 @@ interface DashboardViewProps {
   user: UserResponse | null;
   onNavigate: (tab: NavTab) => void;
 }
-
-const TX_TYPE_LABELS: Record<TransactionType, string> = {
-  EXPENSE: 'Chi tiêu',
-  INCOME: 'Thu nhập',
-  TRANSFER: 'Chuyển ví',
-  SETTLEMENT: 'Tất toán',
-};
 
 function getTopExpenseCategory(transactions: TransactionResponse[]): string {
   const expenses = transactions.filter((t) => t.type === 'EXPENSE');
@@ -70,13 +67,6 @@ function getTopExpenseCategory(transactions: TransactionResponse[]): string {
     }
   }
   return topCategory;
-}
-
-function toDatetimeLocalValue(rawDate?: string): string {
-  const d = rawDate ? new Date(rawDate) : new Date();
-  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${safe.getFullYear()}-${pad(safe.getMonth() + 1)}-${pad(safe.getDate())}T${pad(safe.getHours())}:${pad(safe.getMinutes())}`;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }) => {
@@ -622,6 +612,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
                   <option value="INCOME">Thu nhập</option>
                   <option value="TRANSFER">Chuyển ví</option>
                   <option value="SETTLEMENT">Tất toán</option>
+                  <option value="ADJUSTMENT">Điều chỉnh số dư</option>
                 </select>
               </div>
 
@@ -748,7 +739,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
             </div>
 
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 overflow-x-auto">
-              {(['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'SETTLEMENT'] as const).map((filterKey) => (
+              {(['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'SETTLEMENT', 'ADJUSTMENT'] as const).map((filterKey) => (
                 <button
                   key={filterKey}
                   type="button"
@@ -807,6 +798,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
             {filteredTransactions.slice(0, 10).map((tx) => {
               const isExpense = tx.type === 'EXPENSE';
               const isIncome = tx.type === 'INCOME' || tx.type === 'SETTLEMENT';
+              const isAdjustment = tx.type === 'ADJUSTMENT';
               return (
                 <li
                   key={tx.id}
@@ -819,13 +811,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
                           ? 'bg-rose-50 text-rose-600'
                           : isIncome
                             ? 'bg-emerald-50 text-emerald-600'
-                            : 'bg-blue-50 text-blue-600'
+                            : isAdjustment
+                              ? 'bg-amber-50 text-amber-600'
+                              : 'bg-blue-50 text-blue-600'
                       }`}
                     >
                       {isExpense ? (
                         <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
                       ) : isIncome ? (
                         <ArrowDownLeft className="w-5 h-5" aria-hidden="true" />
+                      ) : isAdjustment ? (
+                        <SlidersHorizontal className="w-5 h-5" aria-hidden="true" />
                       ) : (
                         <ArrowRightLeft className="w-5 h-5" aria-hidden="true" />
                       )}
@@ -839,6 +835,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
                         {tx.categoryName && (
                           <span className="px-2 py-0.5 bg-slate-100 text-slate-700 font-semibold text-[10px] rounded-md">
                             {tx.categoryName}
+                          </span>
+                        )}
+                        {tx.type === 'ADJUSTMENT' && (
+                          <span className="px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[10px] rounded-md">
+                            {TX_TYPE_LABELS.ADJUSTMENT}
+                          </span>
+                        )}
+                        {tx.sourceType && (
+                          <span className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 text-slate-500 font-semibold text-[10px] rounded-md">
+                            {SOURCE_TYPE_LABELS[tx.sourceType]}
                           </span>
                         )}
                       </div>
@@ -857,10 +863,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
                           ? 'text-rose-600'
                           : isIncome
                             ? 'text-emerald-600'
-                            : 'text-blue-600'
+                            : isAdjustment
+                              ? 'text-amber-700'
+                              : 'text-blue-600'
                       }`}
                     >
-                      {isExpense ? '-' : isIncome ? '+' : '↔'} {maskAmount(formatVND(tx.amount))}
+                      {isExpense ? '-' : isIncome ? '+' : isAdjustment ? '±' : '↔'}{' '}
+                      {maskAmount(formatVND(tx.amount))}
                     </span>
 
                     <button

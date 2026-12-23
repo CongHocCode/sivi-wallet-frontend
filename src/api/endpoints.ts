@@ -6,6 +6,11 @@ import type {
   AiRoastRequest,
   AuthRequest,
   AuthResponse,
+  BackupExportParams,
+  BackupExportResponse,
+  BackupImportRequest,
+  BackupImportSummaryResponse,
+  BillFilterParams,
   BillResponse,
   Category,
   CreateBillRequest,
@@ -21,6 +26,7 @@ import type {
   WalletRequest,
   WalletResponse,
   WalletTransferRequest,
+  WalletUpdateRequest,
 } from '../types';
 
 export const api = {
@@ -58,6 +64,8 @@ export const api = {
       apiClient.get<WalletListResponse>('/wallets'),
     create: (payload: WalletRequest): Promise<WalletResponse> =>
       apiClient.post<WalletResponse>('/wallets', payload),
+    update: (id: number, payload: WalletUpdateRequest): Promise<WalletResponse> =>
+      apiClient.put<WalletResponse>(`/wallets/${id}`, payload),
     delete: (id: number): Promise<void> =>
       apiClient.delete<void>(`/wallets/${id}`),
     transfer: (payload: WalletTransferRequest): Promise<void> =>
@@ -91,18 +99,33 @@ export const api = {
   },
 
   bills: {
-    getAll: (): Promise<BillResponse[]> =>
-      apiClient.get<BillResponse[]>('/bills'),
+    getAll: (params?: BillFilterParams): Promise<BillResponse[]> =>
+      apiClient.get<BillResponse[]>('/bills', { params }),
+    getById: (id: number): Promise<BillResponse> =>
+      apiClient.get<BillResponse>(`/bills/${id}`),
     create: (payload: CreateBillRequest): Promise<BillResponse> =>
       apiClient.post<BillResponse>('/bills', payload),
     getDebts: (): Promise<DebtLedgerResponse> =>
       apiClient.get<DebtLedgerResponse>('/bills/debts'),
-    settleDebt: (billDetailId: number, walletId: number): Promise<void> =>
+    settleDebt: (billDetailId: number, walletId?: number): Promise<void> =>
       apiClient.post<void>(`/bills/settle/${billDetailId}`, undefined, {
-        params: { walletId },
+        params: walletId !== undefined ? { walletId } : undefined,
+      }),
+    settleAllWithUser: (otherUserId: number, walletId?: number): Promise<void> =>
+      apiClient.post<void>(`/bills/settle-all/${otherUserId}`, undefined, {
+        params: walletId !== undefined ? { walletId } : undefined,
       }),
     cancelBill: (billId: number): Promise<void> =>
       apiClient.delete<void>(`/bills/${billId}`),
+  },
+
+  backup: {
+    export: (params?: BackupExportParams): Promise<BackupExportResponse> =>
+      apiClient.get<BackupExportResponse>('/backup/export', { params }),
+    import: (payload: BackupImportRequest): Promise<BackupImportSummaryResponse> =>
+      apiClient.post<BackupImportSummaryResponse>('/backup/import', payload),
+    revertBatch: (batchId: string): Promise<void> =>
+      apiClient.delete<void>(`/backup/batches/${encodeURIComponent(batchId)}`),
   },
 
   users: {
@@ -126,4 +149,3 @@ export const api = {
       apiClient.post<string>('/ai/coach-roast', payload),
   },
 };
-

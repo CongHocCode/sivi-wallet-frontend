@@ -20,7 +20,7 @@ export interface AuthRequest {
 }
 
 export interface AuthResponse {
-  id: number;
+  userId: number;
   accessToken: string;
   refreshToken: string;
   tokenType: string;
@@ -44,6 +44,12 @@ export interface WalletRequest {
   type: WalletType;
   balance: number;
   currency?: string;
+}
+
+export interface WalletUpdateRequest {
+  name?: string;
+  type?: WalletType;
+  balance?: number;
 }
 
 export interface WalletResponse {
@@ -81,7 +87,7 @@ export interface Category {
 
 // --- Transactions ---
 
-export type TransactionType = 'INCOME' | 'EXPENSE' | 'SETTLEMENT' | 'TRANSFER';
+export type TransactionType = 'INCOME' | 'EXPENSE' | 'SETTLEMENT' | 'TRANSFER' | 'ADJUSTMENT';
 export type SourceType = 'MANUAL' | 'AI_VISION' | 'AI_VOICE';
 
 export interface TransactionRequest {
@@ -169,6 +175,11 @@ export interface CreateBillRequest {
 
 export type BillStatus = 'PENDING' | 'SETTLED' | 'CANCELLED';
 
+export interface BillFilterParams {
+  status?: BillStatus;
+  groupId?: number;
+}
+
 export interface BillDetailResponse {
   id: number;
   userId: number;
@@ -209,10 +220,79 @@ export interface DebtItemResponse {
   createdAt: string;
 }
 
+export interface CounterpartDebtResponse {
+  otherUserId: number;
+  otherUserName: string;
+  otherUserIsGuest: boolean;
+  netAmount: number;
+  netType: DebtType;
+  totalYouOwe: number;
+  totalPersonOwesYou: number;
+  pendingBillsCount: number;
+  items: DebtItemResponse[];
+}
+
 export interface DebtLedgerResponse {
   totalYouOwe: number;
   totalOwedToYou: number;
-  debts: DebtItemResponse[];
+  counterparts: CounterpartDebtResponse[];
+}
+
+// --- Backup & Restore ---
+
+export interface BackupTransactionDto {
+  amount: number;
+  type: TransactionType;
+  categoryName?: string;
+  walletName?: string;
+  note?: string;
+  sourceType?: SourceType;
+  transactionDate: string;
+}
+
+export interface BackupDebtDto {
+  description?: string;
+  counterpartName?: string;
+  counterpartUsername?: string;
+  counterpartIsGuest?: boolean;
+  amount: number;
+  type: DebtType;
+  status: BillStatus;
+  date: string;
+}
+
+export interface BackupExportParams {
+  includeTransactions?: boolean;
+  includeDebts?: boolean;
+  startDate?: string;
+  endDate?: string;
+}
+
+export interface BackupExportResponse {
+  version: string;
+  exportedAt: string;
+  rangeStart?: string;
+  rangeEnd?: string;
+  transactionsCount: number;
+  debtsCount: number;
+  transactions: BackupTransactionDto[];
+  debts: BackupDebtDto[];
+}
+
+export interface BackupImportRequest {
+  importTransactions: boolean;
+  importDebts: boolean;
+  transactions?: BackupTransactionDto[];
+  debts?: BackupDebtDto[];
+}
+
+export interface BackupImportSummaryResponse {
+  batchId: string;
+  importedTransactionsCount: number;
+  importedDebtsCount: number;
+  createdGuestsCount: number;
+  archiveWalletName?: string;
+  importedAt: string;
 }
 
 // --- AI Proxy Endpoints ---
@@ -237,4 +317,3 @@ export interface AiRoastRequest {
   totalExpense: number;
   topCategory: string;
 }
-
