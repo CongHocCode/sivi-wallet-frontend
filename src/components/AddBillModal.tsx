@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Check,
   Loader2,
   Lock,
+  Plus,
   Scale,
   Search,
   Unlock,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/endpoints';
+import { useDebounce } from '../hooks/useDebounce';
 import { rebalanceParticipants, type SplitParticipant } from '../lib/billUtils';
 import { formatVND } from '../lib/formatters';
 import { getVietnameseErrorMessage } from '../utils/errorHelper';
@@ -94,24 +96,31 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
       : []
   );
   const [participantKeyword, setParticipantKeyword] = useState('');
+  const [isAddingGuest, setIsAddingGuest] = useState(false);
+  const [newGuestName, setNewGuestName] = useState('');
+  const [newGuestAmount, setNewGuestAmount] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const tempGuestIdRef = useRef(-1);
 
-  // Search users for participants
+  const debouncedParticipantKeyword = useDebounce(participantKeyword.trim(), 300);
+  const debouncedPayerKeyword = useDebounce(otherPayerKeyword.trim(), 300);
+
+  // Search users for participants (debounced 300ms, min 2 chars)
   const participantSearchQuery = useQuery({
-    queryKey: ['users-search', 'participant', participantKeyword.trim()],
-    queryFn: () => api.users.search(participantKeyword.trim()),
-    enabled: isOpen && participantKeyword.trim().length >= 2,
+    queryKey: ['users-search', 'participant', debouncedParticipantKeyword],
+    queryFn: () => api.users.search(debouncedParticipantKeyword),
+    enabled: isOpen && debouncedParticipantKeyword.length >= 2,
   });
 
-  // Search users for external payer
+  // Search users for external payer (debounced 300ms, min 2 chars)
   const payerSearchQuery = useQuery({
-    queryKey: ['users-search', 'payer', otherPayerKeyword.trim()],
-    queryFn: () => api.users.search(otherPayerKeyword.trim()),
+    queryKey: ['users-search', 'payer', debouncedPayerKeyword],
+    queryFn: () => api.users.search(debouncedPayerKeyword),
     enabled:
       isOpen &&
       payerMode === 'OTHER' &&
       !selectedOtherPayer &&
-      otherPayerKeyword.trim().length >= 2,
+      debouncedPayerKeyword.length >= 2,
   });
 
   // Derive known group members from existing bills in the selected group + current user
@@ -185,6 +194,11 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
     return participants.find((p) => p.userId === user.id)?.amountShare ?? 0;
   }, [user, participants]);
 
+  const createGuestInGroupMutation = useMutation({
+    mutationFn: ({ gId, fullName }: { gId: number; fullName: string }) =>
+      api.groups.addMember(gId, { fullName, role: 'MEMBER' }),
+  });
+
   const createBillMutation = useMutation({
     mutationFn: api.bills.create,
     onSuccess: () => {
@@ -237,6 +251,59 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
       );
     });
     setParticipantKeyword('');
+  };
+
+  const handleAddGuestParticipant = async (nameOverride?: string) => {
+    setErrorText(null);
+    const trimmedName = (nameOverride ?? newGuestName).trim();
+    if (!trimmedName) {
+      setErrorText('Vui lòng nhập tên khách cần thêm.');
+      return;
+    }
+
+    const rawShare = newGuestAmount.trim();
+    const hasCustomShare = rawShare !== '' && !Number.isNaN(Number(rawShare)) && Number(rawShare) >= 0;
+    const lockedAmount = hasCustomShare ? Math.round(Number(rawShare)) : 0;
+
+    let guestUserId: number;
+    let guestFullName = trimmedName;
+
+    if (groupId) {
+      try {
+        const created = await createGuestInGroupMutation.mutateAsync({
+          gId: Number(groupId),
+          fullName: trimmedName,
+        });
+        guestUserId = created.userId;
+        guestFullName = created.fullName || trimmedName;
+      } catch (err) {
+        setErrorText(getVietnameseErrorMessage(err));
+        return;
+      }
+    } else {
+      guestUserId = tempGuestIdRef.current;
+      tempGuestIdRef.current -= 1;
+    }
+
+    setParticipants((prev) => {
+      if (prev.some((p) => p.userId === guestUserId)) return prev;
+      const next = [
+        ...prev,
+        {
+          userId: guestUserId,
+          fullName: guestFullName,
+          isGuest: true,
+          amountShare: hasCustomShare ? lockedAmount : 0,
+          isLocked: hasCustomShare,
+        },
+      ];
+      return rebalanceParticipants(next, totalAmount);
+    });
+
+    setNewGuestName('');
+    setNewGuestAmount('');
+    setParticipantKeyword('');
+    setIsAddingGuest(false);
   };
 
   const handleParticipantAmountChange = (userId: number, raw: string) => {
@@ -293,7 +360,9 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
     }
 
     const items = participants.map((p) => ({
-      userId: p.userId,
+      // Temporary negative IDs are local placeholders for brand-new personal guests;
+      // backend receives userId: 0 with fullName per BillItemShareRequest schema.
+      userId: p.userId > 0 ? p.userId : 0,
       fullName: p.fullName,
       amountShare: p.amountShare,
     }));
@@ -523,13 +592,32 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                               className="w-full px-3 py-2 text-left text-xs hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
                             >
                               <span className="font-semibold text-slate-900">
-                                {u.fullName || u.username} (@{u.username})
+                                {u.fullName || u.username}
+                                {u.isGuest ? ' (Khách)' : ` (@${u.username})`}
                               </span>
                               <span className="text-[10px] font-bold text-emerald-700">Chọn</span>
                             </button>
                           </li>
                         ))}
                       </ul>
+                    )}
+
+                    {otherPayerKeyword.trim().length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedOtherPayer({
+                            userId: 0,
+                            fullName: otherPayerKeyword.trim(),
+                            isGuest: true,
+                          });
+                          setOtherPayerKeyword('');
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 hover:bg-emerald-50 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Dùng khách mới: &quot;{otherPayerKeyword.trim()}&quot;</span>
+                      </button>
                     )}
                   </div>
                 )}
@@ -585,20 +673,113 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
               </button>
             </div>
 
-            {/* Search Participants */}
-            <div className="relative">
-              <Search
-                className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={participantKeyword}
-                onChange={(e) => setParticipantKeyword(e.target.value)}
-                placeholder="Tìm thêm thành viên theo username hoặc tên (từ 2 ký tự)..."
-                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white"
-              />
+            {/* Search Participants + Quick Add Guest Button */}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={participantKeyword}
+                  onChange={(e) => setParticipantKeyword(e.target.value)}
+                  placeholder="Tìm thành viên theo username hoặc tên (≥ 2 ký tự)..."
+                  className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddingGuest((prev) => {
+                    const next = !prev;
+                    if (next && participantKeyword.trim()) {
+                      setNewGuestName(participantKeyword.trim());
+                    }
+                    return next;
+                  });
+                }}
+                className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1 shrink-0 transition cursor-pointer ${
+                  isAddingGuest
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Thêm khách</span>
+              </button>
             </div>
+
+            {/* Inline Add New Guest Form */}
+            {isAddingGuest && (
+              <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold text-emerald-900">
+                    {groupId
+                      ? 'Thêm khách mới vào nhóm & danh sách chia tiền'
+                      : 'Thêm khách vãng lai mới vào hóa đơn'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingGuest(false)}
+                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label="Đóng thêm khách"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={newGuestName}
+                    onChange={(e) => setNewGuestName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddGuestParticipant();
+                      }
+                    }}
+                    placeholder="Tên khách (vd: Minh bạn Nam)"
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-emerald-300 bg-white text-slate-900 focus:outline-2 focus:outline-emerald-600"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={newGuestAmount}
+                    onChange={(e) => setNewGuestAmount(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddGuestParticipant();
+                      }
+                    }}
+                    placeholder="Số tiền (tự chia nếu trống)"
+                    className={`px-3 py-2 text-xs font-bold rounded-xl border border-emerald-300 bg-white text-slate-900 focus:outline-2 focus:outline-emerald-600 ${FINTECH_NUMBER_INPUT_CLASS}`}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] text-emerald-800/80">
+                    Để trống số tiền nếu muốn tự chia đều, hoặc nhập sẵn để ghim số tiền cho khách.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddGuestParticipant()}
+                    disabled={createGuestInGroupMutation.isPending || !newGuestName.trim()}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {createGuestInGroupMutation.isPending ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>Thêm vào bill</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {participantSearchQuery.data && participantSearchQuery.data.length > 0 && (
               <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-32 overflow-y-auto bg-white">
@@ -610,7 +791,8 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                       className="w-full px-3 py-2 text-left text-xs hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
                     >
                       <span className="font-semibold text-slate-900">
-                        {u.fullName || u.username} (@{u.username})
+                        {u.fullName || u.username}
+                        {u.isGuest ? ' (Khách)' : ` (@${u.username})`}
                       </span>
                       <UserPlus className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
                     </button>
@@ -618,6 +800,24 @@ export const AddBillModal: React.FC<AddBillModalProps> = ({
                 ))}
               </ul>
             )}
+
+            {!isAddingGuest &&
+              debouncedParticipantKeyword.length >= 2 &&
+              !participantSearchQuery.isFetching &&
+              (participantSearchQuery.data?.length ?? 0) === 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleAddGuestParticipant(participantKeyword.trim())}
+                  disabled={createGuestInGroupMutation.isPending}
+                  className="w-full px-3 py-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 hover:bg-emerald-50 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    Không tìm thấy tài khoản — Thêm &quot;{participantKeyword.trim()}&quot; làm
+                    khách mới
+                  </span>
+                </button>
+              )}
 
             {/* Participants Horizontal Rows with Lock/Unlock & Auto-Balance */}
             {participants.length === 0 ? (

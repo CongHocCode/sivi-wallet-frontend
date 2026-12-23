@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Database,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -11,7 +12,10 @@ import {
   Wallet as WalletIcon,
 } from 'lucide-react';
 import { api } from './api/endpoints';
+import { AddBillModal } from './components/AddBillModal';
 import { AuthModal } from './components/AuthModal';
+import { BackupRestoreModal } from './components/BackupRestoreModal';
+import { QuickActionModal, type QuickActionMode } from './components/QuickActionModal';
 import { SiviLogo } from './components/SiviLogo';
 import type { UserResponse } from './types';
 import { DashboardView, type NavTab } from './views/DashboardView';
@@ -40,6 +44,36 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [user, setUser] = useState<UserResponse | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(() => api.auth.hasToken());
+
+  // Global Quick Action, Bill & Backup Modals
+  const [isQuickActionOpen, setIsQuickActionOpen] = useState(false);
+  const [quickActionMode, setQuickActionMode] = useState<QuickActionMode>('manual');
+  const [isGlobalBillOpen, setIsGlobalBillOpen] = useState(false);
+  const [isBackupOpen, setIsBackupOpen] = useState(false);
+
+  const walletsQuery = useQuery({
+    queryKey: ['wallets'],
+    queryFn: () => api.wallets.getAll(),
+    enabled: Boolean(user && isGlobalBillOpen),
+  });
+
+  const categoriesQuery = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api.categories.getAll(),
+    enabled: Boolean(user && isGlobalBillOpen),
+  });
+
+  const groupsQuery = useQuery({
+    queryKey: ['groups'],
+    queryFn: () => api.groups.getAll(),
+    enabled: Boolean(user && isGlobalBillOpen),
+  });
+
+  const billsQuery = useQuery({
+    queryKey: ['bills'],
+    queryFn: () => api.bills.getAll(),
+    enabled: Boolean(user && isGlobalBillOpen),
+  });
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -88,15 +122,9 @@ export default function App() {
     setActiveTab('dashboard');
   };
 
-  const handleQuickAdd = () => {
-    setActiveTab('dashboard');
-    window.requestAnimationFrame(() => {
-      const input = document.getElementById('quick-ai-input');
-      if (input) {
-        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        input.focus();
-      }
-    });
+  const handleOpenQuickAction = (mode: QuickActionMode = 'manual') => {
+    setQuickActionMode(mode);
+    setIsQuickActionOpen(true);
   };
 
   const userInitial = (user?.fullName || user?.username || 'S').charAt(0).toUpperCase();
@@ -115,6 +143,15 @@ export default function App() {
 
         {user && (
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsBackupOpen(true)}
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition cursor-pointer"
+              title="Sao lưu & Khôi phục"
+              aria-label="Sao lưu & Khôi phục"
+            >
+              <Database className="w-4 h-4" aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab('wallets')}
@@ -177,6 +214,28 @@ export default function App() {
               </button>
             );
           })}
+
+          {user && (
+            <div className="pt-3 mt-3 border-t border-slate-800 space-y-1.5">
+              <button
+                type="button"
+                onClick={() => handleOpenQuickAction('manual')}
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-800/70 transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Thêm giao dịch nhanh</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsBackupOpen(true)}
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+              >
+                <Database className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Sao lưu &amp; Khôi phục</span>
+              </button>
+            </div>
+          )}
         </nav>
 
         {/* User Footer */}
@@ -220,7 +279,11 @@ export default function App() {
         ) : (
           <div className="max-w-6xl mx-auto">
             {activeTab === 'dashboard' && (
-              <DashboardView user={user} onNavigate={setActiveTab} />
+              <DashboardView
+                user={user}
+                onNavigate={setActiveTab}
+                onOpenQuickAction={handleOpenQuickAction}
+              />
             )}
             {activeTab === 'transactions' && <TransactionsView />}
             {activeTab === 'wallets' && <WalletsView />}
@@ -230,7 +293,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Dock (Legacy UI 5-Slot Layout with Floating Center + Button) */}
+      {/* Mobile Bottom Navigation Dock */}
       <nav
         aria-label="Điều hướng di động"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-2 flex items-center justify-around shadow-lg"
@@ -259,14 +322,14 @@ export default function App() {
           <span className="text-[10px]">Giao dịch</span>
         </button>
 
-        {/* Floating Quick Action Button (+) */}
+        {/* Floating Universal Quick Action Button (+) */}
         <div className="flex-1 flex justify-center">
           <button
             type="button"
-            onClick={handleQuickAdd}
+            onClick={() => handleOpenQuickAction('manual')}
             className="w-12 h-12 bg-emerald-600 active:scale-95 hover:bg-emerald-700 text-white rounded-full flex items-center justify-center -mt-6 border-4 border-slate-50 shadow-lg transition cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
-            title="Ghi giao dịch nhanh"
-            aria-label="Ghi giao dịch nhanh"
+            title="Thêm giao dịch toàn năng"
+            aria-label="Thêm giao dịch toàn năng"
           >
             <Plus className="w-6 h-6 stroke-[2.5]" aria-hidden="true" />
           </button>
@@ -296,6 +359,38 @@ export default function App() {
           <span className="text-[10px]">Nhóm</span>
         </button>
       </nav>
+
+      {/* Global Modals */}
+      {user && (
+        <>
+          {isQuickActionOpen && (
+            <QuickActionModal
+              key={quickActionMode}
+              isOpen
+              initialMode={quickActionMode}
+              onClose={() => setIsQuickActionOpen(false)}
+              onOpenBillModal={() => setIsGlobalBillOpen(true)}
+            />
+          )}
+
+          {isGlobalBillOpen && (
+            <AddBillModal
+              isOpen
+              onClose={() => setIsGlobalBillOpen(false)}
+              user={user}
+              wallets={walletsQuery.data?.wallets ?? []}
+              categories={categoriesQuery.data ?? []}
+              groups={groupsQuery.data ?? []}
+              bills={billsQuery.data ?? []}
+            />
+          )}
+
+          <BackupRestoreModal
+            isOpen={isBackupOpen}
+            onClose={() => setIsBackupOpen(false)}
+          />
+        </>
+      )}
     </div>
   );
 }

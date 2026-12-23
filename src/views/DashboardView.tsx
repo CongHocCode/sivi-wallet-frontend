@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Flame,
   Loader2,
+  Plus,
   RefreshCw,
   Search,
   Send,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/endpoints';
 import { BalanceToggleButton } from '../components/BalanceToggleButton';
+import type { QuickActionMode } from '../components/QuickActionModal';
 import {
   SOURCE_TYPE_LABELS,
   TX_TYPE_LABELS,
@@ -46,6 +48,7 @@ export type NavTab = 'dashboard' | 'transactions' | 'wallets' | 'debts' | 'group
 interface DashboardViewProps {
   user: UserResponse | null;
   onNavigate: (tab: NavTab) => void;
+  onOpenQuickAction: (mode?: QuickActionMode) => void;
 }
 
 function getTopExpenseCategory(transactions: TransactionResponse[]): string {
@@ -69,7 +72,11 @@ function getTopExpenseCategory(transactions: TransactionResponse[]): string {
   return topCategory;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  user,
+  onNavigate,
+  onOpenQuickAction,
+}) => {
   const queryClient = useQueryClient();
   const { maskAmount } = useBalancePrivacy();
   const now = new Date();
@@ -87,12 +94,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
     transactionDate: string;
   } | null>(null);
   const [aiFeedback, setAiFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [ocrResult, setOcrResult] = useState<string | null>(null);
 
   const [txFilter, setTxFilter] = useState<'ALL' | TransactionType>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputId = useId();
 
   // --- Live Queries ---
@@ -211,22 +216,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
     },
   });
 
-  const ocrMutation = useMutation({
-    mutationFn: (file: File) => api.ai.receiptOcr(file),
-    onSuccess: (data) => {
-      setAiFeedback(null);
-      setOcrResult(data);
-    },
-    onError: (err) => {
-      setAiFeedback({ type: 'error', text: getVietnameseErrorMessage(err) });
-    },
-  });
-
   const deleteTxMutation = useMutation({
     mutationFn: (id: number) => api.transactions.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['wallets'] });
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['bills'] });
+      queryClient.invalidateQueries({ queryKey: ['debts'] });
       queryClient.invalidateQueries({ queryKey: ['coach-roast'] });
     },
   });
@@ -235,7 +231,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
     e.preventDefault();
     const trimmed = nlpInput.trim();
     if (!trimmed || parseTextMutation.isPending) return;
-    setOcrResult(null);
     parseTextMutation.mutate(trimmed);
   };
 
@@ -262,13 +257,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
       sourceType: 'AI_VOICE',
       transactionDate: isoDate,
     });
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    ocrMutation.mutate(file);
-    e.target.value = '';
   };
 
   // Filtered recent transactions
@@ -314,7 +302,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
             onClick={() => onNavigate('wallets')}
@@ -322,6 +310,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
           >
             <WalletIcon className="w-4 h-4 text-emerald-600" aria-hidden="true" />
             <span>Quản lý ví ({wallets.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenQuickAction('manual')}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>Thêm giao dịch</span>
           </button>
         </div>
       </div>
@@ -476,28 +473,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
             </h2>
           </div>
 
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleFileChange}
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={ocrMutation.isPending}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
-            >
-              {ocrMutation.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" aria-hidden="true" />
-              ) : (
-                <Camera className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-              )}
-              <span>Quét hóa đơn</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onOpenQuickAction('ocr')}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Camera className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+            <span>Quét hóa đơn OCR</span>
+          </button>
         </div>
 
         <form onSubmit={handleNlpSubmit} className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-2 focus-within:border-emerald-500 focus-within:bg-white transition">
@@ -558,24 +541,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
             >
               <X className="w-3.5 h-3.5" />
             </button>
-          </div>
-        )}
-
-        {/* Receipt OCR Result */}
-        {ocrResult && (
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-900">Kết quả quét hóa đơn</span>
-              <button
-                type="button"
-                onClick={() => setOcrResult(null)}
-                className="text-slate-400 hover:text-slate-700"
-                aria-label="Đóng kết quả quét"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-700 whitespace-pre-wrap">{ocrResult}</p>
           </div>
         )}
 

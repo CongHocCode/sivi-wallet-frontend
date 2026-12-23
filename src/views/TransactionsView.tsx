@@ -6,9 +6,12 @@ import {
   ArrowRightLeft,
   ArrowUpRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   Plus,
   ReceiptText,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -33,8 +36,11 @@ import type { TransactionRequest, TransactionResponse, TransactionType } from '.
 const FINTECH_NUMBER_INPUT_CLASS =
   '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
 
-const CURRENT_YEAR = new Date().getFullYear();
-const YEAR_OPTIONS = Array.from({ length: 6 }, (_, idx) => CURRENT_YEAR - 3 + idx);
+const NOW = new Date();
+const CURRENT_YEAR = NOW.getFullYear();
+const CURRENT_MONTH = NOW.getMonth() + 1;
+// Only allow current year and past 5 years (never future years)
+const YEAR_OPTIONS = Array.from({ length: 6 }, (_, idx) => CURRENT_YEAR - idx);
 
 const TX_TYPE_BADGE_CLASS: Record<TransactionType, string> = {
   EXPENSE: 'bg-rose-50 text-rose-700 border-rose-200',
@@ -44,13 +50,36 @@ const TX_TYPE_BADGE_CLASS: Record<TransactionType, string> = {
   ADJUSTMENT: 'bg-amber-50 text-amber-800 border-amber-200',
 };
 
+function getDayGroupKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function getDayGroupLabel(dayKey: string): string {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  if (!y || !m || !d) return dayKey;
+  const target = new Date(y, m - 1, d);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+
+  if (target.toDateString() === today.toDateString()) {
+    return `Hôm nay, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+  }
+  if (target.toDateString() === yesterday.toDateString()) {
+    return `Hôm qua, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+  }
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+}
+
 export const TransactionsView: React.FC = () => {
   const queryClient = useQueryClient();
   const { maskAmount } = useBalancePrivacy();
 
-  const now = new Date();
-  const [monthFilter, setMonthFilter] = useState<string>(String(now.getMonth() + 1));
-  const [yearFilter, setYearFilter] = useState<string>(String(now.getFullYear()));
+  const [monthFilter, setMonthFilter] = useState<string>(String(CURRENT_MONTH));
+  const [yearFilter, setYearFilter] = useState<string>(String(CURRENT_YEAR));
   const [walletFilter, setWalletFilter] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | TransactionType>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -83,7 +112,7 @@ export const TransactionsView: React.FC = () => {
 
   const queryParams = useMemo(
     () => ({
-      month: monthFilter ? Number(monthFilter) : undefined,
+      month: yearFilter && monthFilter ? Number(monthFilter) : undefined,
       year: yearFilter ? Number(yearFilter) : undefined,
       walletId: walletFilter ? Number(walletFilter) : undefined,
     }),
@@ -91,11 +120,16 @@ export const TransactionsView: React.FC = () => {
   );
 
   const transactionsQuery = useQuery({
-    queryKey: ['transactions', queryParams.month ?? 'all', queryParams.year ?? 'all', queryParams.walletId ?? 'all'],
+    queryKey: [
+      'transactions',
+      queryParams.month ?? 'all',
+      queryParams.year ?? 'all',
+      queryParams.walletId ?? 'all',
+    ],
     queryFn: () => api.transactions.getAll(queryParams),
   });
 
-  const wallets = walletsQuery.data?.wallets ?? [];
+  const wallets = useMemo(() => walletsQuery.data?.wallets ?? [], [walletsQuery.data?.wallets]);
   const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
 
   const filteredCategories = useMemo(() => {
@@ -108,7 +142,6 @@ export const TransactionsView: React.FC = () => {
   const rawTransactions = useMemo(() => transactionsQuery.data ?? [], [transactionsQuery.data]);
 
   // Accounting rule: Income/Expense/Surplus ONLY counts INCOME and EXPENSE
-  // Excludes TRANSFER, SETTLEMENT, ADJUSTMENT
   const summary = useMemo(() => {
     let income = 0;
     let expense = 0;
@@ -137,6 +170,69 @@ export const TransactionsView: React.FC = () => {
           new Date(b.transactionDate).getTime() - new Date(a.transactionDate).getTime()
       );
   }, [rawTransactions, typeFilter, searchTerm]);
+
+  // Group visible transactions by calendar day
+  const groupedByDay = useMemo(() => {
+    const map = new Map<
+      string,
+      { dayKey: string; items: TransactionResponse[]; dayIncome: number; dayExpense: number }
+    >();
+    for (const tx of visibleTransactions) {
+      const dayKey = getDayGroupKey(tx.transactionDate);
+      const bucket = map.get(dayKey) ?? { dayKey, items: [], dayIncome: 0, dayExpense: 0 };
+      bucket.items.push(tx);
+      if (tx.type === 'INCOME') bucket.dayIncome += tx.amount;
+      else if (tx.type === 'EXPENSE') bucket.dayExpense += tx.amount;
+      map.set(dayKey, bucket);
+    }
+    return Array.from(map.values());
+  }, [visibleTransactions]);
+
+  const isAtCurrentMonthYear =
+    Number(yearFilter) === CURRENT_YEAR && Number(monthFilter) === CURRENT_MONTH;
+  const isDefaultFilter =
+    yearFilter === String(CURRENT_YEAR) &&
+    monthFilter === String(CURRENT_MONTH) &&
+    walletFilter === '' &&
+    typeFilter === 'ALL' &&
+    searchTerm.trim() === '';
+
+  const scopeLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (yearFilter && monthFilter) parts.push(`Tháng ${monthFilter}/${yearFilter}`);
+    else if (yearFilter) parts.push(`Năm ${yearFilter}`);
+    else parts.push('Toàn bộ thời gian');
+
+    if (walletFilter) {
+      const w = wallets.find((item) => String(item.id) === walletFilter);
+      if (w) parts.push(`Ví ${w.name}`);
+    }
+    return parts.join(' • ');
+  }, [yearFilter, monthFilter, walletFilter, wallets]);
+
+  const handleStepMonth = (delta: -1 | 1) => {
+    const y = Number(yearFilter) || CURRENT_YEAR;
+    const m = Number(monthFilter) || CURRENT_MONTH;
+    const d = new Date(y, m - 1 + delta, 1);
+    const nextY = d.getFullYear();
+    const nextM = d.getMonth() + 1;
+    if (nextY > CURRENT_YEAR || (nextY === CURRENT_YEAR && nextM > CURRENT_MONTH)) {
+      return;
+    }
+    if (nextY < CURRENT_YEAR - 5) {
+      return;
+    }
+    setYearFilter(String(nextY));
+    setMonthFilter(String(nextM));
+  };
+
+  const handleResetFilters = () => {
+    setYearFilter(String(CURRENT_YEAR));
+    setMonthFilter(String(CURRENT_MONTH));
+    setWalletFilter('');
+    setTypeFilter('ALL');
+    setSearchTerm('');
+  };
 
   const invalidateFinancials = () => {
     queryClient.invalidateQueries({ queryKey: ['wallets'] });
@@ -221,7 +317,6 @@ export const TransactionsView: React.FC = () => {
       return;
     }
 
-    // Format strictly in local time YYYY-MM-DDTHH:mm:ss (never .toISOString())
     const parsedDate = txDate ? new Date(txDate) : new Date();
     const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
 
@@ -252,7 +347,7 @@ export const TransactionsView: React.FC = () => {
             Sổ Giao Dịch
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Theo dõi toàn bộ thu chi, lọc theo tháng/năm/ví và ghi nhận giao dịch thủ công.
+            Theo dõi lịch sử thu chi nhóm theo từng ngày, chuyển tháng nhanh và ghi nhận thủ công.
           </p>
         </div>
 
@@ -301,6 +396,20 @@ export const TransactionsView: React.FC = () => {
 
       {/* Accounting Summary (INCOME & EXPENSE only) */}
       <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+          <span className="text-xs font-bold text-slate-700">Tổng hợp: {scopeLabel}</span>
+          {!isDefaultFilter && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-xs font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>Đặt lại bộ lọc</span>
+            </button>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
@@ -354,36 +463,87 @@ export const TransactionsView: React.FC = () => {
         </p>
       </section>
 
-      {/* Filters & Search Bar */}
+      {/* Filters & Grouped List */}
       <section className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xs space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div>
-            <label className="text-[11px] font-bold text-slate-500 block mb-1">Tháng</label>
-            <select
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-              className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+        {/* Quick Month Stepper */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <button
+              type="button"
+              onClick={() => handleStepMonth(-1)}
+              className="p-1.5 rounded-lg hover:bg-white text-slate-700 transition cursor-pointer"
+              aria-label="Tháng trước"
+              title="Tháng trước"
             >
-              <option value="">Tất cả các tháng</option>
-              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-                <option key={m} value={m}>
-                  Tháng {m}
-                </option>
-              ))}
-            </select>
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <span className="px-3 text-xs font-extrabold text-slate-900 min-w-[116px] text-center">
+              {yearFilter && monthFilter
+                ? `Tháng ${monthFilter}/${yearFilter}`
+                : yearFilter
+                  ? `Năm ${yearFilter}`
+                  : 'Tất cả'}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleStepMonth(1)}
+              disabled={isAtCurrentMonthYear || !yearFilter}
+              className="p-1.5 rounded-lg hover:bg-white disabled:opacity-40 disabled:hover:bg-transparent text-slate-700 transition cursor-pointer"
+              aria-label="Tháng sau"
+              title="Tháng sau"
+            >
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
 
+          <span className="text-xs font-semibold text-slate-500">
+            Hiển thị <strong className="text-slate-900">{visibleTransactions.length}</strong> giao
+            dịch
+          </span>
+        </div>
+
+        {/* Filter Controls */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div>
             <label className="text-[11px] font-bold text-slate-500 block mb-1">Năm</label>
             <select
               value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
+              onChange={(e) => {
+                const nextY = e.target.value;
+                setYearFilter(nextY);
+                if (!nextY) {
+                  setMonthFilter('');
+                } else if (Number(nextY) === CURRENT_YEAR && Number(monthFilter) > CURRENT_MONTH) {
+                  setMonthFilter(String(CURRENT_MONTH));
+                }
+              }}
               className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
             >
               <option value="">Tất cả các năm</option>
               {YEAR_OPTIONS.map((y) => (
                 <option key={y} value={y}>
                   Năm {y}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-bold text-slate-500 block mb-1">Tháng</label>
+            <select
+              value={monthFilter}
+              disabled={!yearFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-50 disabled:bg-slate-100 disabled:text-slate-400 text-slate-900"
+            >
+              <option value="">{yearFilter ? 'Cả năm' : 'Chọn năm trước'}</option>
+              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                <option
+                  key={m}
+                  value={m}
+                  disabled={Number(yearFilter) === CURRENT_YEAR && m > CURRENT_MONTH}
+                >
+                  Tháng {m}
                 </option>
               ))}
             </select>
@@ -445,7 +605,7 @@ export const TransactionsView: React.FC = () => {
           )}
         </div>
 
-        {/* List */}
+        {/* List Grouped by Day */}
         {transactionsQuery.isLoading ? (
           <div className="space-y-3 py-2">
             {[1, 2, 3, 4].map((idx) => (
@@ -477,7 +637,7 @@ export const TransactionsView: React.FC = () => {
               Thử lại
             </button>
           </div>
-        ) : visibleTransactions.length === 0 ? (
+        ) : groupedByDay.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             <ReceiptText className="w-8 h-8 text-slate-300 mx-auto" aria-hidden="true" />
             <p className="text-sm font-bold text-slate-600">Không có giao dịch nào</p>
@@ -486,84 +646,108 @@ export const TransactionsView: React.FC = () => {
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-slate-100">
-            {visibleTransactions.map((tx) => {
-              const isExpense = tx.type === 'EXPENSE';
-              const isIncome = tx.type === 'INCOME' || tx.type === 'SETTLEMENT';
-              const isAdjustment = tx.type === 'ADJUSTMENT';
-              const { prefix, color } = renderAmountPrefixAndColor(tx.type);
+          <div className="space-y-5">
+            {groupedByDay.map((group) => (
+              <div key={group.dayKey} className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="text-xs font-extrabold text-slate-700">
+                    {getDayGroupLabel(group.dayKey)}
+                  </span>
+                  <div className="flex items-center gap-2.5 text-[11px] font-bold">
+                    {group.dayIncome > 0 && (
+                      <span className="text-emerald-600">
+                        +{maskAmount(formatVND(group.dayIncome))}
+                      </span>
+                    )}
+                    {group.dayExpense > 0 && (
+                      <span className="text-rose-600">
+                        -{maskAmount(formatVND(group.dayExpense))}
+                      </span>
+                    )}
+                  </div>
+                </div>
 
-              return (
-                <li key={tx.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmingDelete(false);
-                      setSelectedTx(tx);
-                    }}
-                    className="w-full text-left flex items-center justify-between py-3 px-2 hover:bg-slate-50 rounded-xl transition gap-3 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          isExpense
-                            ? 'bg-rose-50 text-rose-600'
-                            : isIncome
-                              ? 'bg-emerald-50 text-emerald-600'
-                              : isAdjustment
-                                ? 'bg-amber-50 text-amber-600'
-                                : 'bg-blue-50 text-blue-600'
-                        }`}
-                      >
-                        {isExpense ? (
-                          <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
-                        ) : isIncome ? (
-                          <ArrowDownLeft className="w-5 h-5" aria-hidden="true" />
-                        ) : isAdjustment ? (
-                          <SlidersHorizontal className="w-5 h-5" aria-hidden="true" />
-                        ) : (
-                          <ArrowRightLeft className="w-5 h-5" aria-hidden="true" />
-                        )}
-                      </div>
+                <ul className="divide-y divide-slate-100">
+                  {group.items.map((tx) => {
+                    const isExpense = tx.type === 'EXPENSE';
+                    const isIncome = tx.type === 'INCOME' || tx.type === 'SETTLEMENT';
+                    const isAdjustment = tx.type === 'ADJUSTMENT';
+                    const { prefix, color } = renderAmountPrefixAndColor(tx.type);
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <p className="font-bold text-xs sm:text-sm text-slate-900 truncate">
-                            {tx.note || tx.categoryName || TX_TYPE_LABELS[tx.type]}
-                          </p>
-                          <span
-                            className={`px-1.5 py-0.5 border text-[10px] font-bold rounded-md ${TX_TYPE_BADGE_CLASS[tx.type]}`}
-                          >
-                            {TX_TYPE_LABELS[tx.type]}
+                    return (
+                      <li key={tx.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmingDelete(false);
+                            setSelectedTx(tx);
+                          }}
+                          className="w-full text-left flex items-center justify-between py-3 px-2 hover:bg-slate-50 rounded-xl transition gap-3 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div
+                              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                isExpense
+                                  ? 'bg-rose-50 text-rose-600'
+                                  : isIncome
+                                    ? 'bg-emerald-50 text-emerald-600'
+                                    : isAdjustment
+                                      ? 'bg-amber-50 text-amber-600'
+                                      : 'bg-blue-50 text-blue-600'
+                              }`}
+                            >
+                              {isExpense ? (
+                                <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
+                              ) : isIncome ? (
+                                <ArrowDownLeft className="w-5 h-5" aria-hidden="true" />
+                              ) : isAdjustment ? (
+                                <SlidersHorizontal className="w-5 h-5" aria-hidden="true" />
+                              ) : (
+                                <ArrowRightLeft className="w-5 h-5" aria-hidden="true" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="font-bold text-xs sm:text-sm text-slate-900 truncate">
+                                  {tx.note || tx.categoryName || TX_TYPE_LABELS[tx.type]}
+                                </p>
+                                <span
+                                  className={`px-1.5 py-0.5 border text-[10px] font-bold rounded-md ${TX_TYPE_BADGE_CLASS[tx.type]}`}
+                                >
+                                  {TX_TYPE_LABELS[tx.type]}
+                                </span>
+                                {tx.sourceType && (
+                                  <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-semibold rounded-md">
+                                    {SOURCE_TYPE_LABELS[tx.sourceType]}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 flex-wrap">
+                                <span className="font-semibold text-slate-700">{tx.walletName}</span>
+                                {tx.categoryName && (
+                                  <>
+                                    <span>•</span>
+                                    <span>{tx.categoryName}</span>
+                                  </>
+                                )}
+                                <span>•</span>
+                                <span>{formatDateTime(tx.transactionDate)}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <span className={`font-extrabold text-xs sm:text-sm shrink-0 ${color}`}>
+                            {prefix} {maskAmount(formatVND(tx.amount))}
                           </span>
-                          {tx.sourceType && (
-                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-semibold rounded-md">
-                              {SOURCE_TYPE_LABELS[tx.sourceType]}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 flex-wrap">
-                          <span className="font-semibold text-slate-700">{tx.walletName}</span>
-                          {tx.categoryName && (
-                            <>
-                              <span>•</span>
-                              <span>{tx.categoryName}</span>
-                            </>
-                          )}
-                          <span>•</span>
-                          <span>{formatDateTime(tx.transactionDate)}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <span className={`font-extrabold text-xs sm:text-sm shrink-0 ${color}`}>
-                      {prefix} {maskAmount(formatVND(tx.amount))}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
         )}
       </section>
 
