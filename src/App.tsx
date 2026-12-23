@@ -10,7 +10,6 @@ import {
   Users,
   Wallet as WalletIcon,
 } from 'lucide-react';
-import { setUnauthorizedHandler } from './api/client';
 import { api } from './api/endpoints';
 import { AuthModal } from './components/AuthModal';
 import { SiviLogo } from './components/SiviLogo';
@@ -43,11 +42,12 @@ export default function App() {
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(() => api.auth.hasToken());
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
+    const onUnauthorized = () => {
       setUser(null);
       queryClient.clear();
-    });
-    return () => setUnauthorizedHandler(null);
+    };
+    window.addEventListener('auth:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', onUnauthorized);
   }, [queryClient]);
 
   useEffect(() => {
@@ -81,8 +81,8 @@ export default function App() {
     queryClient.invalidateQueries();
   };
 
-  const handleLogout = () => {
-    api.auth.logout();
+  const handleLogout = async () => {
+    await api.auth.logout();
     setUser(null);
     queryClient.clear();
     setActiveTab('dashboard');
@@ -224,8 +224,8 @@ export default function App() {
             )}
             {activeTab === 'transactions' && <TransactionsView />}
             {activeTab === 'wallets' && <WalletsView />}
-            {activeTab === 'debts' && <DebtsView />}
-            {activeTab === 'groups' && <GroupsView />}
+            {activeTab === 'debts' && <DebtsView user={user} />}
+            {activeTab === 'groups' && <GroupsView user={user} />}
           </div>
         )}
       </main>

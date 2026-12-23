@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { AlertCircle, ArrowRight, CheckCircle2, Lock, Mail, User as UserIcon, AtSign, Loader2 } from 'lucide-react';
 import { api } from '../api/endpoints';
+import { getVietnameseErrorMessage } from '../utils/errorHelper';
 import type { UserResponse } from '../types';
 import { SiviLogo } from './SiviLogo';
 
@@ -66,8 +67,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onAuthSuccess }) =
       });
       onAuthSuccess(me);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Xác thực thất bại. Vui lòng thử lại.';
-      setFeedback({ type: 'error', text: msg });
+      setFeedback({ type: 'error', text: getVietnameseErrorMessage(err) });
     } finally {
       setIsSubmitting(false);
     }
