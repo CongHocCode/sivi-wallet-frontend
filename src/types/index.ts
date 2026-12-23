@@ -22,6 +22,7 @@ export interface AuthRequest {
 export interface AuthResponse {
   id: number;
   accessToken: string;
+  refreshToken: string;
   tokenType: string;
   username: string;
 }
@@ -151,14 +152,13 @@ export interface BillItemShareRequest {
   userId: number;
   fullName?: string;
   amountShare: number;
-  isPaid?: boolean;
 }
 
 export interface CreateBillRequest {
-  groupId?: number;
-  payerId?: number;
-  payerName?: string;
-  walletId?: number;
+  groupId?: number | null;
+  payerId?: number | null;
+  payerName?: string | null;
+  walletId?: number | null;
   categoryId: number;
   totalAmount: number;
   description?: string;

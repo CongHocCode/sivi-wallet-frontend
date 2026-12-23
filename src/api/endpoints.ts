@@ -28,20 +28,27 @@ export const api = {
     login: async (payload: AuthRequest): Promise<AuthResponse> => {
       const data = await apiClient.post<AuthResponse>('/auth/login', payload);
       if (data?.accessToken) {
-        tokenStorage.set(data.accessToken);
+        tokenStorage.setTokens(data.accessToken, data.refreshToken);
       }
       return data;
     },
     register: async (payload: AuthRequest): Promise<AuthResponse> => {
       const data = await apiClient.post<AuthResponse>('/auth/register', payload);
       if (data?.accessToken) {
-        tokenStorage.set(data.accessToken);
+        tokenStorage.setTokens(data.accessToken, data.refreshToken);
       }
       return data;
     },
     getMe: (): Promise<UserResponse> => apiClient.get<UserResponse>('/auth/me'),
-    logout: (): void => {
-      tokenStorage.clear();
+    logout: async (): Promise<void> => {
+      const refreshToken = tokenStorage.getRefresh();
+      try {
+        if (refreshToken) {
+          await apiClient.post<void>('/auth/logout', { refreshToken });
+        }
+      } finally {
+        tokenStorage.clear();
+      }
     },
     hasToken: (): boolean => Boolean(tokenStorage.get()),
   },
@@ -94,6 +101,8 @@ export const api = {
       apiClient.post<void>(`/bills/settle/${billDetailId}`, undefined, {
         params: { walletId },
       }),
+    cancelBill: (billId: number): Promise<void> =>
+      apiClient.delete<void>(`/bills/${billId}`),
   },
 
   users: {

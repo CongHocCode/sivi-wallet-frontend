@@ -1,0 +1,812 @@
+import React, { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertCircle,
+  Check,
+  Loader2,
+  Lock,
+  Scale,
+  Search,
+  Unlock,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { api } from '../api/endpoints';
+import { rebalanceParticipants, type SplitParticipant } from '../lib/billUtils';
+import { formatVND } from '../lib/formatters';
+import { getVietnameseErrorMessage } from '../utils/errorHelper';
+import type {
+  BillResponse,
+  Category,
+  GroupResponse,
+  UserResponse,
+  WalletResponse,
+} from '../types';
+
+interface AddBillModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  user: UserResponse | null;
+  wallets: WalletResponse[];
+  categories: Category[];
+  groups: GroupResponse[];
+  bills: BillResponse[];
+  initialGroupId?: number | null;
+  onSuccess?: (message: string) => void;
+}
+
+type PayerMode = 'ME' | 'OTHER';
+
+const FINTECH_NUMBER_INPUT_CLASS =
+  '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
+
+export const AddBillModal: React.FC<AddBillModalProps> = ({
+  isOpen,
+  onClose,
+  user,
+  wallets,
+  categories,
+  groups,
+  bills,
+  initialGroupId = null,
+  onSuccess,
+}) => {
+  const queryClient = useQueryClient();
+
+  const expenseCategories = useMemo(
+    () => categories.filter((c) => c.type === 'EXPENSE'),
+    [categories]
+  );
+
+  // Form States
+  const [description, setDescription] = useState('');
+  const [totalAmountInput, setTotalAmountInput] = useState('');
+  const [categoryId, setCategoryId] = useState(() =>
+    expenseCategories[0] ? String(expenseCategories[0].id) : ''
+  );
+  const [groupId, setGroupId] = useState<string>(() =>
+    initialGroupId ? String(initialGroupId) : ''
+  );
+
+  // Payer Mode States
+  const [payerMode, setPayerMode] = useState<PayerMode>('ME');
+  const [walletId, setWalletId] = useState(() => (wallets[0] ? String(wallets[0].id) : ''));
+  const [otherPayerKeyword, setOtherPayerKeyword] = useState('');
+  const [selectedOtherPayer, setSelectedOtherPayer] = useState<{
+    userId: number;
+    fullName: string;
+    isGuest?: boolean;
+  } | null>(null);
+
+  // Participants & Smart Pin/Lock States
+  const [participants, setParticipants] = useState<SplitParticipant[]>(() =>
+    user
+      ? [
+          {
+            userId: user.id,
+            fullName: user.fullName || user.username,
+            isGuest: user.isGuest,
+            amountShare: 0,
+            isLocked: false,
+          },
+        ]
+      : []
+  );
+  const [participantKeyword, setParticipantKeyword] = useState('');
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  // Search users for participants
+  const participantSearchQuery = useQuery({
+    queryKey: ['users-search', 'participant', participantKeyword.trim()],
+    queryFn: () => api.users.search(participantKeyword.trim()),
+    enabled: isOpen && participantKeyword.trim().length >= 2,
+  });
+
+  // Search users for external payer
+  const payerSearchQuery = useQuery({
+    queryKey: ['users-search', 'payer', otherPayerKeyword.trim()],
+    queryFn: () => api.users.search(otherPayerKeyword.trim()),
+    enabled:
+      isOpen &&
+      payerMode === 'OTHER' &&
+      !selectedOtherPayer &&
+      otherPayerKeyword.trim().length >= 2,
+  });
+
+  // Derive known group members from existing bills in the selected group + current user
+  const selectedGroupMembers = useMemo<
+    Array<{ userId: number; fullName: string; isGuest?: boolean }>
+  >(() => {
+    if (!groupId) return [];
+    const targetGroupId = Number(groupId);
+    const map = new Map<number, { userId: number; fullName: string; isGuest?: boolean }>();
+
+    if (user) {
+      map.set(user.id, {
+        userId: user.id,
+        fullName: user.fullName || user.username,
+        isGuest: user.isGuest,
+      });
+    }
+
+    for (const bill of bills) {
+      if (bill.groupId !== targetGroupId) continue;
+      if (bill.payerId && bill.payerName && !map.has(bill.payerId)) {
+        map.set(bill.payerId, {
+          userId: bill.payerId,
+          fullName: bill.payerName,
+        });
+      }
+      for (const d of bill.details ?? []) {
+        if (!map.has(d.userId)) {
+          map.set(d.userId, {
+            userId: d.userId,
+            fullName: d.fullName || d.username,
+            isGuest: d.isGuest,
+          });
+        }
+      }
+    }
+
+    return Array.from(map.values());
+  }, [groupId, bills, user]);
+
+  const totalAmount = Math.max(0, Math.round(Number(totalAmountInput) || 0));
+
+  const { allocatedSum, lockedSum, allLocked } = useMemo(() => {
+    let total = 0;
+    let locked = 0;
+    for (const p of participants) {
+      total += p.amountShare;
+      if (p.isLocked) locked += p.amountShare;
+    }
+    return {
+      allocatedSum: total,
+      lockedSum: locked,
+      allLocked: participants.length > 0 && participants.every((p) => p.isLocked),
+    };
+  }, [participants]);
+
+  const diff = totalAmount - allocatedSum;
+  const isOverBudget = lockedSum > totalAmount || allocatedSum > totalAmount;
+  const isSplitValid = totalAmount > 0 && participants.length > 0 && diff === 0;
+
+  // Payer display name and current user's share for Live Debt Summary
+  const payerDisplayName = useMemo(() => {
+    if (payerMode === 'ME') return 'Bạn';
+    if (selectedOtherPayer) return selectedOtherPayer.fullName;
+    if (otherPayerKeyword.trim()) return otherPayerKeyword.trim();
+    return 'Người khác';
+  }, [payerMode, selectedOtherPayer, otherPayerKeyword]);
+
+  const myShareAmount = useMemo(() => {
+    if (!user) return 0;
+    return participants.find((p) => p.userId === user.id)?.amountShare ?? 0;
+  }, [user, participants]);
+
+  const createBillMutation = useMutation({
+    mutationFn: api.bills.create,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['wallets'] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['bills'] });
+      queryClient.invalidateQueries({ queryKey: ['debts'] });
+      queryClient.invalidateQueries({ queryKey: ['coach-roast'] });
+      onSuccess?.('Đã tạo hóa đơn chia tiền thành công!');
+      onClose();
+    },
+    onError: (err) => {
+      setErrorText(getVietnameseErrorMessage(err));
+    },
+  });
+
+  if (!isOpen) return null;
+
+  const handleTotalAmountChange = (raw: string) => {
+    setTotalAmountInput(raw);
+    const nextTotal = Math.max(0, Math.round(Number(raw) || 0));
+    setParticipants((prev) => rebalanceParticipants(prev, nextTotal));
+  };
+
+  const toggleParticipant = (candidate: {
+    userId: number;
+    fullName: string;
+    isGuest?: boolean;
+  }) => {
+    setParticipants((prev) => {
+      const exists = prev.some((p) => p.userId === candidate.userId);
+      const next = exists
+        ? prev.filter((p) => p.userId !== candidate.userId)
+        : [...prev, { ...candidate, amountShare: 0, isLocked: false }];
+      return rebalanceParticipants(next, totalAmount);
+    });
+  };
+
+  const handleAddParticipantFromSearch = (u: UserResponse) => {
+    const candidate = {
+      userId: u.id,
+      fullName: u.fullName || u.username,
+      isGuest: u.isGuest,
+    };
+    setParticipants((prev) => {
+      if (prev.some((p) => p.userId === candidate.userId)) return prev;
+      return rebalanceParticipants(
+        [...prev, { ...candidate, amountShare: 0, isLocked: false }],
+        totalAmount
+      );
+    });
+    setParticipantKeyword('');
+  };
+
+  const handleParticipantAmountChange = (userId: number, raw: string) => {
+    const parsed = Math.max(0, Math.round(Number(raw) || 0));
+    setParticipants((prev) => {
+      const updated = prev.map((p) =>
+        p.userId === userId ? { ...p, amountShare: parsed, isLocked: true } : p
+      );
+      return rebalanceParticipants(updated, totalAmount);
+    });
+  };
+
+  const handleToggleLock = (userId: number) => {
+    setParticipants((prev) => {
+      const updated = prev.map((p) =>
+        p.userId === userId ? { ...p, isLocked: !p.isLocked } : p
+      );
+      return rebalanceParticipants(updated, totalAmount);
+    });
+  };
+
+  const handleResetEqualSplit = () => {
+    setParticipants((prev) =>
+      rebalanceParticipants(
+        prev.map((p) => ({ ...p, isLocked: false })),
+        totalAmount
+      )
+    );
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorText(null);
+
+    if (totalAmount <= 0) {
+      setErrorText('Vui lòng nhập tổng số tiền hợp lệ.');
+      return;
+    }
+    if (!categoryId) {
+      setErrorText('Vui lòng chọn danh mục chi tiêu.');
+      return;
+    }
+    if (participants.length === 0) {
+      setErrorText('Vui lòng chọn ít nhất 1 người tham gia chia tiền.');
+      return;
+    }
+    if (payerMode === 'OTHER' && !selectedOtherPayer && !otherPayerKeyword.trim()) {
+      setErrorText('Vui lòng chọn hoặc nhập tên người đã trả hộ.');
+      return;
+    }
+    if (allocatedSum !== totalAmount) {
+      setErrorText('Tổng số tiền đã chia phải khớp với tổng hóa đơn.');
+      return;
+    }
+
+    const items = participants.map((p) => ({
+      userId: p.userId,
+      fullName: p.fullName,
+      amountShare: p.amountShare,
+    }));
+
+    createBillMutation.mutate({
+      groupId: groupId ? Number(groupId) : null,
+      payerId: payerMode === 'ME' ? null : (selectedOtherPayer?.userId ?? null),
+      payerName:
+        payerMode === 'ME'
+          ? null
+          : selectedOtherPayer
+            ? selectedOtherPayer.fullName
+            : otherPayerKeyword.trim(),
+      walletId: payerMode === 'ME' && walletId ? Number(walletId) : null,
+      categoryId: Number(categoryId),
+      totalAmount,
+      description: description.trim() || 'Hóa đơn chia tiền',
+      sourceType: 'MANUAL',
+      items,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-bill-modal-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden"
+      >
+        {/* Header */}
+        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+          <h2 id="add-bill-modal-title" className="text-base font-extrabold">
+            Tạo hóa đơn &amp; Chia tiền
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            aria-label="Đóng"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+          {errorText && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{errorText}</span>
+            </div>
+          )}
+
+          {/* Basic Info */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-1">
+                Mô tả hóa đơn
+              </label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="vd: Ăn tối team, Tiền điện..."
+                className="w-full p-2.5 text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white focus:outline-2 focus:outline-emerald-600"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-1">
+                Tổng tiền (VND)
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={totalAmountInput}
+                onChange={(e) => handleTotalAmountChange(e.target.value)}
+                placeholder="100000"
+                className={`w-full p-2.5 text-xs font-extrabold rounded-xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white focus:outline-2 focus:outline-emerald-600 ${FINTECH_NUMBER_INPUT_CLASS}`}
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-1">Danh mục</label>
+              <select
+                required
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full p-2.5 text-xs font-semibold rounded-xl border border-slate-300 bg-slate-50 text-slate-900"
+              >
+                {expenseCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-1">Nhóm chi tiêu</label>
+              <select
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                className="w-full p-2.5 text-xs font-semibold rounded-xl border border-slate-300 bg-slate-50 text-slate-900"
+              >
+                <option value="">Chia lẻ cá nhân</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Who Paid Segmented Toggle */}
+          <div className="space-y-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+            <span className="text-xs font-bold text-slate-700 block">Ai đã thanh toán?</span>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setPayerMode('ME');
+                  setSelectedOtherPayer(null);
+                  setOtherPayerKeyword('');
+                }}
+                className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  payerMode === 'ME'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tôi đã trả tiền
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayerMode('OTHER')}
+                className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  payerMode === 'OTHER'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Người khác trả hộ
+              </button>
+            </div>
+
+            {payerMode === 'ME' ? (
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                  Ví thanh toán
+                </label>
+                <select
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
+                  className="w-full p-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white text-slate-900"
+                >
+                  <option value="">Không trừ ví</option>
+                  {wallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({formatVND(w.balance)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <label className="text-[11px] font-bold text-slate-600 block">
+                  Chọn người trả hộ hoặc nhập tên khách mới
+                </label>
+
+                {selectedOtherPayer ? (
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <span className="text-xs font-bold text-emerald-900">
+                      {selectedOtherPayer.fullName}
+                      {selectedOtherPayer.isGuest ? ' (Khách)' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOtherPayer(null);
+                        setOtherPayerKeyword('');
+                      }}
+                      className="text-xs font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      Đổi
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={otherPayerKeyword}
+                        onChange={(e) => setOtherPayerKeyword(e.target.value)}
+                        placeholder="Tìm người dùng hoặc gõ tên người trả..."
+                        className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-white text-slate-900"
+                      />
+                    </div>
+
+                    {payerSearchQuery.data && payerSearchQuery.data.length > 0 && (
+                      <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-28 overflow-y-auto bg-white">
+                        {payerSearchQuery.data.map((u) => (
+                          <li key={u.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedOtherPayer({
+                                  userId: u.id,
+                                  fullName: u.fullName || u.username,
+                                  isGuest: u.isGuest,
+                                });
+                                setOtherPayerKeyword('');
+                              }}
+                              className="w-full px-3 py-2 text-left text-xs hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
+                            >
+                              <span className="font-semibold text-slate-900">
+                                {u.fullName || u.username} (@{u.username})
+                              </span>
+                              <span className="text-[10px] font-bold text-emerald-700">Chọn</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Group Quick-Selection Chips */}
+          {groupId && selectedGroupMembers.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                <Users className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                <span>Chọn nhanh thành viên trong nhóm</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedGroupMembers.map((member) => {
+                  const isAdded = participants.some((p) => p.userId === member.userId);
+                  return (
+                    <button
+                      key={member.userId}
+                      type="button"
+                      onClick={() => toggleParticipant(member)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1 transition cursor-pointer ${
+                        isAdded
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-500'
+                      }`}
+                    >
+                      {isAdded && <Check className="w-3 h-3" aria-hidden="true" />}
+                      <span>{member.fullName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Smart Pin/Lock & Auto-Balance Participants Section */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                Thành viên chia tiền ({participants.length})
+              </span>
+
+              <button
+                type="button"
+                onClick={handleResetEqualSplit}
+                disabled={participants.length === 0}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Scale className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                <span>Chia đều</span>
+              </button>
+            </div>
+
+            {/* Search Participants */}
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={participantKeyword}
+                onChange={(e) => setParticipantKeyword(e.target.value)}
+                placeholder="Tìm thêm thành viên theo username hoặc tên (từ 2 ký tự)..."
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white"
+              />
+            </div>
+
+            {participantSearchQuery.data && participantSearchQuery.data.length > 0 && (
+              <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-32 overflow-y-auto bg-white">
+                {participantSearchQuery.data.map((u) => (
+                  <li key={u.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleAddParticipantFromSearch(u)}
+                      className="w-full px-3 py-2 text-left text-xs hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="font-semibold text-slate-900">
+                        {u.fullName || u.username} (@{u.username})
+                      </span>
+                      <UserPlus className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/* Participants Horizontal Rows with Lock/Unlock & Auto-Balance */}
+            {participants.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                Chưa có thành viên nào được chọn.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {participants.map((p) => {
+                  const isMe = user?.id === p.userId;
+                  const isPayer =
+                    (payerMode === 'ME' && isMe) ||
+                    (payerMode === 'OTHER' && selectedOtherPayer?.userId === p.userId);
+
+                  return (
+                    <li
+                      key={p.userId}
+                      className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border transition ${
+                        p.isLocked
+                          ? 'bg-amber-50/50 border-amber-200'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                          {p.fullName}
+                        </span>
+                        {isMe && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                            Tôi
+                          </span>
+                        )}
+                        {p.isGuest && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                            Khách
+                          </span>
+                        )}
+                        {isPayer && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                            Người trả
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLock(p.userId)}
+                          title={
+                            p.isLocked
+                              ? 'Đang ghim số tiền — Nhấn để mở khóa và tự cân bằng'
+                              : 'Tự động cân bằng — Nhấn để ghim số tiền'
+                          }
+                          aria-label={
+                            p.isLocked
+                              ? `Mở khóa số tiền của ${p.fullName}`
+                              : `Ghim số tiền của ${p.fullName}`
+                          }
+                          aria-pressed={p.isLocked}
+                          className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                            p.isLocked
+                              ? 'bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200'
+                              : 'bg-white border-slate-200 text-slate-400 hover:text-slate-700'
+                          }`}
+                        >
+                          {p.isLocked ? (
+                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+
+                        <input
+                          type="number"
+                          min="0"
+                          value={p.amountShare}
+                          onChange={(e) => handleParticipantAmountChange(p.userId, e.target.value)}
+                          aria-label={`Số tiền của ${p.fullName}`}
+                          className={`w-28 px-2.5 py-1.5 text-right text-xs font-extrabold rounded-lg border bg-white text-slate-900 focus:outline-2 focus:outline-emerald-600 ${
+                            p.isLocked ? 'border-amber-300' : 'border-slate-300'
+                          } ${FINTECH_NUMBER_INPUT_CLASS}`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => toggleParticipant(p)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                          aria-label={`Xóa ${p.fullName}`}
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {/* Live Allocation Status Bar */}
+            {participants.length > 0 && (
+              <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] font-bold">
+                  <span className="text-slate-700">
+                    Đã chia: {formatVND(allocatedSum)} / Tổng: {formatVND(totalAmount)}
+                  </span>
+
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-md ${
+                        diff === 0 && totalAmount > 0
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : isOverBudget
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {totalAmount === 0
+                        ? 'Nhập tổng tiền'
+                        : diff === 0
+                          ? 'Khớp 100%'
+                          : diff > 0
+                            ? `Còn thiếu ${formatVND(diff)}`
+                            : `Vượt quá ${formatVND(Math.abs(diff))}`}
+                    </span>
+
+                    {allLocked && diff !== 0 && (
+                      <button
+                        type="button"
+                        onClick={handleResetEqualSplit}
+                        className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold cursor-pointer transition"
+                      >
+                        Mở khóa chia lại
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      diff === 0 && totalAmount > 0
+                        ? 'bg-emerald-600'
+                        : isOverBudget
+                          ? 'bg-rose-500'
+                          : 'bg-amber-500'
+                    }`}
+                    style={{
+                      width: `${
+                        totalAmount > 0 ? Math.min((allocatedSum / totalAmount) * 100, 100) : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer: Live Debt Summary + Actions */}
+        <div className="px-5 sm:px-6 py-4 bg-slate-50 border-t border-slate-200 space-y-3 shrink-0">
+          <div className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 flex items-center justify-between gap-2">
+            <span className="truncate">
+              Tóm tắt: <strong className="text-slate-900">{payerDisplayName}</strong> trả{' '}
+              <strong className="text-slate-900">{formatVND(totalAmount)}</strong> • Phần của bạn:{' '}
+              <strong className="text-emerald-700">{formatVND(myShareAmount)}</strong>
+            </span>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold cursor-pointer"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={createBillMutation.isPending || !isSplitValid}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              {createBillMutation.isPending && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              )}
+              <span>Lưu hóa đơn</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+};

@@ -28,6 +28,7 @@ import {
   getGreetingName,
 } from '../lib/formatters';
 import { useBalancePrivacy } from '../lib/privacyContext';
+import { getVietnameseErrorMessage } from '../utils/errorHelper';
 import type {
   AiParsedTransactionResponse,
   TransactionRequest,
@@ -201,8 +202,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
       });
     },
     onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Không thể phân tích câu lệnh AI.';
-      setAiFeedback({ type: 'error', text: msg });
+      setAiFeedback({ type: 'error', text: getVietnameseErrorMessage(err) });
     },
   });
 
@@ -217,8 +217,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
       queryClient.invalidateQueries({ queryKey: ['coach-roast'] });
     },
     onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Không thể lưu giao dịch.';
-      setAiFeedback({ type: 'error', text: msg });
+      setAiFeedback({ type: 'error', text: getVietnameseErrorMessage(err) });
     },
   });
 
@@ -229,8 +228,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onNavigate }
       setOcrResult(data);
     },
     onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Không thể quét hóa đơn.';
-      setAiFeedback({ type: 'error', text: msg });
+      setAiFeedback({ type: 'error', text: getVietnameseErrorMessage(err) });
     },
   });
 
